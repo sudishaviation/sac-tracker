@@ -112,7 +112,7 @@ export function renderPortal(root, p, opts = {}) {
     const ob = trackSteps(steps, 'onboard');
     if (state.obTop === undefined) state.obTop = ob.some(s => !isComplete(s));   // fixed for the session so the block never jumps
     const obDone = ob.every(isComplete);
-    if (ob.length && state.obTop) panel.append(stageBlock('Before take-off', 'Community & free Pre-Flight Academy', ob, state.open.ob ?? true, obDone ? 'done' : 'now', 'ob'));
+    if (ob.length && state.obTop) panel.append(stageBlock('Before take-off', 'Community & free Ground School Zero', ob, state.open.ob ?? true, obDone ? 'done' : 'now', 'ob'));
     STAGES.visa.forEach(s => {
       const list = trackSteps(steps, 'visa').filter(x => x.stage === s.n);
       if (!list.length) return;
