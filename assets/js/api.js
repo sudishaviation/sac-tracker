@@ -56,6 +56,7 @@ async function supabaseApi() {
     },
     adminActivity: id => q(sb.from('activity_log').select('*').eq('student_id', id).order('at', { ascending: false }).limit(25)),
     adminCreateStudent: s => rpc('admin_create_student', { p_full_name: s.full_name, p_email: s.email, p_phone: s.phone, p_dob: s.dob || null, p_program_id: s.program_id, p_intake_id: Number(s.intake_id), p_lead_source: s.lead_source, p_visa_type: s.visa_type || null, p_stage: s.stage || 'new', p_haa_student_id: s.haa_student_id || null, p_start_date: s.start_date || null, p_expected_end: s.expected_end_date || null, p_consent_on: s.consent_recorded_on || null }),
+    adminStartAttempt2: id => rpc('admin_start_attempt2', { p_student: id }),
     adminResetPin: id => rpc('admin_reset_pin', { p_student: id }),
     adminResetParentLink: id => rpc('admin_reset_parent_link', { p_student: id }),
     adminPurge: () => rpc('admin_purge_expired'),
@@ -125,7 +126,7 @@ function demoApi() {
     adminCreateStudent: async s => {
       await load();
       const id = crypto.randomUUID(), code = 'SAC-' + rnd(5), pin = String(Math.floor(100000 + Math.random() * 900000)), parent_token = rnd(24).toLowerCase();
-      db.students.push({ id, code, _pin: pin, parent_token, full_name: s.full_name, email: s.email, phone: s.phone, dob: s.dob || null, program_id: s.program_id, intake_id: Number(s.intake_id), lead_source: s.lead_source, visa_type: s.visa_type || (db.programs.find(x => x.id === s.program_id)?.visa_type) || 'F-1', haa_student_id: s.haa_student_id || null, start_date: s.start_date || null, expected_end_date: s.expected_end_date || null, consent_recorded_on: s.consent_recorded_on || null, status: ({ visa_granted: 'visa_granted', studying: 'studying' })[s.stage] || 'active', status_reason: null, ack_terms_at: null, ack_consent_at: null, internal_notes: '', created_at: now(), last_activity_at: now() });
+      db.students.push({ id, code, _pin: pin, parent_token, full_name: s.full_name, email: s.email, phone: s.phone, dob: s.dob || null, program_id: s.program_id, intake_id: Number(s.intake_id), lead_source: s.lead_source, visa_type: s.visa_type || (db.programs.find(x => x.id === s.program_id)?.visa_type) || 'F-1', haa_student_id: s.haa_student_id || null, start_date: s.start_date || null, expected_end_date: s.expected_end_date || null, consent_recorded_on: s.consent_recorded_on || null, status: ({ visa_granted: 'visa_granted', studying: 'studying' })[s.stage] || 'active', visa_attempt: 1, visa_history: [], status_reason: null, ack_terms_at: null, ack_consent_at: null, internal_notes: '', created_at: now(), last_activity_at: now() });
       db.step_templates.forEach(t => { const done = t.key === 'program_intake' || (!t.optional && (s.stage === 'studying' || (s.stage === 'visa_granted' && t.track !== 'departure' && t.key !== 'sac_fee_2'))); db.student_steps.push({ student_id: id, step_key: t.key, status: done ? 'done' : 'todo', data: {}, done_at: done ? isoDate(new Date()) : null }); });
       db.commissions.push({ student_id: id });
       persist(); return { id, code, pin, parent_token };
@@ -133,6 +134,17 @@ function demoApi() {
     adminResetPin: async id => { await load(); const s = db.students.find(x => x.id === id); s._pin = String(Math.floor(100000 + Math.random() * 900000)); persist(); return s._pin; },
     adminResetParentLink: async id => { await load(); const s = db.students.find(x => x.id === id); s.parent_token = rnd(24).toLowerCase(); persist(); return s.parent_token; },
     adminPurge: async () => 0,
+    adminStartAttempt2: async id => {
+      await load(); const stu = db.students.find(x => x.id === id);
+      const row = k => db.student_steps.find(x => x.student_id === id && x.step_key === k);
+      const vr = row('visa_result')?.data || {}, iv = row('visa_interview')?.data || {};
+      const max = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
+      if ((stu.visa_attempt || 1) >= max) throw new Error('No more attempts allowed');
+      if (vr.result !== 'Refused') throw new Error('The visa decision is not "Refused"');
+      stu.visa_history = [...(stu.visa_history || []), { attempt: stu.visa_attempt || 1, result: vr.result, reason: vr.refusal_reason, date: vr.date, next_time: vr.next_time, interview: iv.when }];
+      ['ds160', 'visa_fee', 'interview_prep', 'visa_interview', 'visa_result', 'i20_reissue'].forEach(k => { const r = row(k); if (r) Object.assign(r, { status: 'todo', data: {}, done_at: null }); });
+      stu.visa_attempt = (stu.visa_attempt || 1) + 1; persist(); return stu;
+    },
     adminSaveStudent: async (id, patch) => { await load(); const s = db.students.find(x => x.id === id); Object.assign(s, patch); persist(); return s; },
     adminSaveStep: async (student_id, step_key, patch) => {
       await load(); let r = db.student_steps.find(x => x.student_id === student_id && x.step_key === step_key);

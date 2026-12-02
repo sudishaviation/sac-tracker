@@ -2,7 +2,7 @@
 import {
   STAGES, STATUS_LABEL, DOCTOR_GROUPS, esc, h, $, $$, money, fmtDate, fmtDateTime, isComplete, byKey,
   trackSteps, currentStage, stageDone, departureUnlocked, expectation, studentCanEdit, nextAction,
-  feeRows, studentWarnings, toast, copy, parentLink, reminderItems,
+  feeRows, studentWarnings, pinkDeadline, toast, copy, parentLink, reminderItems,
 } from './core.js';
 
 const SOCIAL_KEYS = { whatsapp: 'social_whatsapp', instagram: 'social_instagram', facebook: 'social_facebook', youtube: 'social_youtube', linkedin: 'social_linkedin' };
@@ -43,7 +43,7 @@ export function renderPortal(root, p, opts = {}) {
     <div class="pass-stub">
       <label>Student ID</label><b class="mono">${esc(p.student.code)}</b>
       <div class="barcode" aria-hidden="true"></div>
-      <small>${esc(prog.category || '')}${p.student.visa_type && !(prog.category || '').includes(p.student.visa_type) ? ` · ${esc(p.student.visa_type)}` : ''}</small>
+      <small>${esc(prog.category || '')}</small>
     </div>
   </section>`));
 
@@ -51,7 +51,10 @@ export function renderPortal(root, p, opts = {}) {
     const label = { deferred: 'Your application is deferred.', withdrawn: 'Your application is withdrawn.', visa_refused: 'Visa refused — talk to SAC about your options.', completed: 'Journey complete. Welcome to HAA!', visa_granted: 'Visa granted. Next: departure steps and travel.', studying: 'You are studying at HAA. Keep this page for your records.' }[p.student.status];
     if (label) root.append(h(`<div class="notice info">${esc(label)}</div>`));
   }
-  if (p.student.visa_type === 'M-1' && (p.settings || {}).m1_note) root.append(h(`<div class="notice info"><b>M-1 visa.</b> ${esc(p.settings.m1_note)}</div>`));
+  if ((p.student.visa_attempt || 1) > 1) {
+    const hist = (p.student.visa_history || []).map(x => `Attempt ${x.attempt}: ${x.result}${x.reason ? ` (${x.reason})` : ''}${x.date ? ` on ${fmtDate(x.date)}` : ''}`).join(' · ');
+    root.append(h(`<div class="notice info"><b>Visa attempt ${p.student.visa_attempt}.</b> ${esc(hist)}</div>`));
+  }
   studentWarnings(p).forEach(w => root.append(h(`<div class="notice warn">⚠️ ${esc(w.text)}</div>`)));
 
   // Next action
@@ -229,10 +232,11 @@ export function renderPortal(root, p, opts = {}) {
       <div class="tick">${icon}</div>
       <div class="step-body">
         <div class="step-title">${esc(s.title)} ${s.optional ? '<span class="tag">optional</span>' : ''}
-          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${STATUS_LABEL[s.status]}</span>` : ''}</div>
+          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${s.key === 'visa_result' && s.status === 'pending' ? 'In progress' : STATUS_LABEL[s.status]}</span>` : ''}</div>
         ${s.help ? `<p class="help">${linkify(s.help)}</p>` : ''}
       </div></article>`);
     const body = $('.step-body', card);
+    if (s.key === 'visa_result') { body.append(visaDecision(s)); return card; }
     if (s.key === 'doc_financial' && p.program) body.append(h(`<p class="pofc">Your program requires proof of financial capability of <b>${money(p.program.pofc_usd, 'USD')}</b>.</p>`));
     if (fee) body.append(h(`<p class="fee">💳 ${money(s.key === 'tuition_transfer' ? p.program?.tuition_usd : fee.amount, fee.currency)} · paid to ${esc(fee.payee)} · ${fee.refundable ? 'refundable' : 'non-refundable'}${fee.note ? ` — ${esc(fee.note)}` : ''}</p>`));
     if (s.key === 'sac_fee_1' || s.key === 'sac_fee_2') body.append(h(`<p class="muted small">${esc(p.settings.sac_bank_info || '')}</p>`));
@@ -269,6 +273,19 @@ export function renderPortal(root, p, opts = {}) {
       if (locked) card.classList.add('locked');
     }
     return card;
+  }
+
+  function visaDecision(s) {
+    const d = s.data || {}, r = d.result;
+    if (!r) return h('<div></div>');
+    if (r === 'Approved') return h('<p class="summary"><b>Visa approved ✓</b></p>');
+    if (r === 'Pink slip') {
+      const asks = [[d.ps_info, 'Additional information'], [d.ps_bank, 'Sponsor bank statements (24 months)'], [d.ps_admin, 'Administrative processing — the embassy may email you'], [d.ps_online, 'Online presence review — make your social media public and submit the links']].filter(x => x[0]).map(x => `<li>${esc(x[1])}</li>`).join('');
+      const dl = pinkDeadline(d.date);
+      return h(`<div class="notice warn"><b>Pink slip — the embassy needs a little more from you.</b> This is not a refusal and you do not pay the visa fee again.${asks ? `<ul style="margin:8px 0 0 18px">${asks}</ul>` : ''}${dl ? `<div style="margin-top:8px">Please complete this by <b>${esc(fmtDate(dl))}</b>.</div>` : ''}${d.ps_sent ? `<div style="margin-top:8px">Sent to the embassy on ${esc(fmtDate(d.ps_sent))}. Now waiting for them.</div>` : '<div style="margin-top:8px">SAC will guide you. Please do not wait.</div>'}</div>`);
+    }
+    const second = (p.student.visa_attempt || 1) >= 2;
+    return h(`<div class="notice warn"><b>Visa refused${d.refusal_reason ? ` (${esc(d.refusal_reason)})` : ''}.</b> ${second ? 'This was your 2nd attempt. Please talk to SAC about your options.' : 'You may be able to apply once more. SAC will talk you through it and set up your 2nd attempt.'}</div>`);
   }
 
   function summaryHtml(s) {

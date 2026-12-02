@@ -100,6 +100,14 @@ export function expectation(step, keyed) {
   return { from, to, overdue: today() > to };
 }
 
+// A pink slip (221(g)) expires if the embassy's requested steps are not done within 12 months of the decision date.
+export function pinkDeadline(date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(date || ''));
+  if (!m) return null;
+  const y = Number(m[1]) + 1, mo = m[2], d = (mo === '02' && m[3] === '29') ? '28' : m[3];
+  return `${y}-${mo}-${d}`; // plain string maths: no timezone shifts
+}
+
 export function studentCanEdit(step) {
   if (!['student', 'both'].includes(step.actor)) return false;
   if (step.needs_verify && step.status === 'done') return false;
@@ -156,7 +164,16 @@ export function adminAlerts(stu, p) {
   const out = [];
   const keyed = byKey(p.steps);
   if (['withdrawn', 'completed', 'studying'].includes(stu.status)) return out;
-  p.steps.filter(s => s.status === 'pending').forEach(s => out.push({ level: 'verify', text: `Verify: ${s.title}`, step: s.key }));
+  p.steps.filter(s => s.status === 'pending' && s.key !== 'visa_result').forEach(s => out.push({ level: 'verify', text: `Verify: ${s.title}`, step: s.key }));
+  const vr = keyed.visa_result?.data || {};
+  const attempt = stu.visa_attempt || 1;
+  if (vr.result === 'Pink slip') {
+    const dl = pinkDeadline(vr.date);
+    out.push({ level: 'amber', text: vr.ps_sent ? `Pink slip: documents sent ${fmtDate(vr.ps_sent)} — waiting for the embassy` : `Pink slip: send what the embassy asked for${dl ? ` by ${fmtDate(dl)}` : ''}`, step: 'visa_result' });
+  }
+  if (vr.result === 'Refused') out.push(attempt >= 2
+    ? { level: 'red', text: 'Visa refused twice — no further attempt. Close the case (Profile → status).', step: 'visa_result' }
+    : { level: 'amber', text: 'Visa refused — start the 2nd attempt or close the case', step: 'visa_result' });
   p.steps.forEach(s => { const e = expectation(s, keyed); if (e?.overdue) out.push({ level: 'red', text: `Overdue: ${s.title} (expected by ${fmtDate(e.to)})`, step: s.key }); });
   if (keyed.med_caan?.data?.result === 'Fail') out.push({ level: 'red', text: 'Medical failed — contact student', step: 'med_caan' });
   const idle = daysBetween(stu.last_activity_at, new Date());
@@ -187,11 +204,11 @@ export function buildPayload(db, sid, viewer) {
   const intake = db.intakes.find(x => x.id === s.intake_id) || null;
   const partner = program?.partner || 'HAA';
   const rows = db.student_steps.filter(r => r.student_id === sid);
-  const steps = db.step_templates.filter(t => t.active && t.partner === partner).map(t => {
+  const steps = db.step_templates.filter(t => t.active && t.partner === partner && (t.min_attempt || 1) <= (s.visa_attempt || 1)).map(t => {
     const r = rows.find(x => x.step_key === t.key);
     return { ...t, status: r?.status || 'todo', data: r?.data || {}, done_at: r?.done_at || null };
   }).sort((a, b) => a.track.localeCompare(b.track) || a.stage - b.stage || a.sort - b.sort);
-  const student = { code: s.code, full_name: s.full_name, status: s.status, ack_terms_at: s.ack_terms_at, ack_consent_at: s.ack_consent_at, created_at: s.created_at, visa_type: s.visa_type || program?.visa_type || 'F-1', haa_student_id: s.haa_student_id, start_date: s.start_date, expected_end_date: s.expected_end_date };
+  const student = { code: s.code, full_name: s.full_name, status: s.status, ack_terms_at: s.ack_terms_at, ack_consent_at: s.ack_consent_at, created_at: s.created_at, visa_type: s.visa_type || program?.visa_type || 'F-1', haa_student_id: s.haa_student_id, start_date: s.start_date, expected_end_date: s.expected_end_date, visa_attempt: s.visa_attempt || 1, visa_history: s.visa_history || [] };
   if (viewer !== 'parent') Object.assign(student, { email: s.email, phone: s.phone, parent_token: s.parent_token, status_reason: s.status_reason });
   return {
     viewer, student, program, intake, steps,

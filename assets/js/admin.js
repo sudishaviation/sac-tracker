@@ -131,7 +131,7 @@ function renderDash(v) {
   const active = db.students.filter(s => s.status === 'active');
   const alerts = db.students.flatMap(s => rowAlerts(s).map(a => ({ ...a, s })));
   const pend = alerts.filter(a => a.level === 'verify').length;
-  const granted = db.students.filter(s => P(s.id).steps.find(x => x.key === 'visa_result')?.data?.result === 'Granted');
+  const granted = db.students.filter(s => P(s.id).steps.find(x => x.key === 'visa_result')?.data?.result === 'Approved');
   const exp = db.commissions.reduce((t, c) => t + Number(c.expected_usd || 0), 0);
   const rec = db.commissions.reduce((t, c) => t + Number(c.received_usd || 0), 0);
   v.append(h(`<div class="kpis">
@@ -217,7 +217,7 @@ function renderAdd(v) {
       <div class="field"><label>Phone / WhatsApp</label><input name="phone"></div>
       <div class="field"><label>Date of birth</label><input name="dob" type="date"></div>
       <div class="field"><label>Program *</label><select name="program_id" required>${programOpts()}</select></div>
-      <div class="field"><label>Visa type *</label><select name="visa_type" required>${opts([['F-1', 'F-1 student visa'], ['M-1', 'M-1 student visa']], '', 'Choose program first…')}</select></div>
+      <input type="hidden" name="visa_type" value="F-1">
       <div class="field"><label>Intake *</label><select name="intake_id" required>${intakeOpts()}</select></div>
       <div class="field"><label>Lead source *</label><select name="lead_source" required>${opts(LEAD_SOURCES.map(x => [x, x]), '', 'How did they find us?')}</select></div>
       <div class="field" style="grid-column:1/-1"><label>Where are they now? *</label><select name="stage">
@@ -235,7 +235,6 @@ function renderAdd(v) {
       <p class="muted small">If consent was given offline (signed form / email), enter that date. Otherwise the student accepts it on first login.</p></div>
     <div id="ageWarn"></div><button class="btn" type="submit">Create student</button></form><div id="created"></div></div>`));
   const f = $('#addForm');
-  f.program_id.onchange = () => { const pr = db.programs.find(x => x.id === f.program_id.value); if (pr) f.visa_type.value = pr.visa_type || 'F-1'; };
   f.stage.onchange = () => { $('#existingBox').style.display = f.stage.value === 'new' ? 'none' : 'block'; };
   f.dob.onchange = () => {
     const age = (new Date() - new Date(f.dob.value)) / (365.25 * 864e5);
@@ -305,7 +304,7 @@ async function openStudent(id) {
     <div class="field"><label>Date of birth</label><input name="dob" type="date" value="${esc(s.dob || '')}"></div>
     <div class="field"><label>Program</label><select name="program_id">${programOpts(s.program_id)}</select></div>
     <div class="field"><label>Intake</label><select name="intake_id">${intakeOpts(s.intake_id)}</select></div>
-    <div class="field"><label>Visa type</label><select name="visa_type">${opts([['F-1', 'F-1 student visa'], ['M-1', 'M-1 student visa']], s.visa_type || 'F-1', null)}</select></div>
+    <input type="hidden" name="visa_type" value="${esc(s.visa_type || 'F-1')}">
     <div class="field"><label>Lead source</label><select name="lead_source">${opts(LEAD_SOURCES.map(x => [x, x]), s.lead_source, '—')}</select></div>
     <div class="field"><label>HAA student ID</label><input name="haa_student_id" value="${esc(s.haa_student_id || '')}"></div>
     <div class="field"><label>Actual start date</label><input name="start_date" type="date" value="${esc(s.start_date || '')}"></div>
@@ -341,6 +340,23 @@ async function openStudent(id) {
     try { const r = await api.adminSaveCommission(id, data); const i = db.commissions.findIndex(c => c.student_id === id); if (i >= 0) db.commissions[i] = { ...db.commissions[i], ...data }; else db.commissions.push(r); toast('Commission saved'); }
     catch (err) { toast(err.message, 'err'); }
   };
+
+  // visa attempts
+  const vrData = p.steps.find(x => x.key === 'visa_result')?.data || {};
+  const maxAttempts = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
+  if (vrData.result === 'Refused') {
+    const can = (s.visa_attempt || 1) < maxAttempts;
+    const box = h(`<div class="card"><h3>Visa refused${vrData.refusal_reason ? ` (${esc(vrData.refusal_reason)})` : ''} · attempt ${s.visa_attempt || 1} of ${maxAttempts}</h3>
+      <p class="small muted">${can ? 'Starting the next attempt saves this one to history and gives the student fresh to-dos: new I-20, visa fee, DS-160, interview.' : 'No further attempt allowed. Close the case: set status to Withdrawn in Profile and pick a reason.'}</p>
+      ${can ? '<button class="btn small" id="startAtt">Start attempt ' + ((s.visa_attempt || 1) + 1) + '</button>' : ''}</div>`);
+    body.append(box);
+    const btn = $('#startAtt', box);
+    if (btn) btn.onclick = async () => {
+      if (!confirm('Start attempt ' + ((s.visa_attempt || 1) + 1) + '? This resets the visa to-dos for this student (the old result is kept in history).')) return;
+      try { await api.adminStartAttempt2(id); await reload(); openStudent(id); toast('Next attempt started'); }
+      catch (err) { toast(err.message, 'err'); }
+    };
+  }
 
   // journey
   const keyed = byKey(p.steps);
@@ -378,8 +394,15 @@ async function openStudent(id) {
       else if (f.t === 'select') inp = `<div class="field"><label>${esc(f.l)}</label><select data-k="${f.k}">${opts((f.o || []).map(o => [o, o]), v, '—')}</select></div>`;
       else if (f.t === 'doctor') inp = `<div class="field"><label>${esc(f.l)}</label><select data-k="${f.k}">${opts(db.doctors.filter(x => x.grp === f.o[0]).map(x => [x.id, x.name]), v, '—')}</select></div>`;
       else inp = `<div class="field"><label>${esc(f.l)}</label><input type="${f.t === 'date' ? 'date' : f.t === 'datetime' ? 'datetime-local' : 'text'}" data-k="${f.k}" value="${esc(v || '')}"></div>`;
-      data.append(h(inp));
+      const node = h(inp);
+      if (f.show) { node.dataset.showk = f.show.k; node.dataset.showv = f.show.v.join('|'); }
+      data.append(node);
     });
+    const applyShow = () => $$('[data-showk]', data).forEach(n => {
+      const cur = ($(`[data-k="${n.dataset.showk}"]`, data) || {}).value || '';
+      n.style.display = n.dataset.showv.split('|').includes(cur) ? '' : 'none';
+    });
+    data.addEventListener('change', applyShow); applyShow();
     const ra = $('.row-actions', row);
     if (st.status === 'pending') ra.append(h(`<button class="btn small" data-verify>✓ Verify</button>`));
     ra.append(h(`<button class="btn ghost small" data-save>Save</button>`));
@@ -390,6 +413,7 @@ async function openStudent(id) {
       $$('[data-k]', row).forEach(i => { patch.data[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
       patch.data = { ...st.data, ...patch.data };
       patch.status = verify ? 'done' : $('[data-f="status"]', row).value;
+      if (st.key === 'visa_result') patch.status = { Approved: 'done', 'Pink slip': 'pending', Refused: 'pending' }[patch.data.result] || 'todo';
       patch.done_at = $('[data-f="done_at"]', row).value || (patch.status === 'done' ? (patch.data.date || new Date().toISOString().slice(0, 10)) : null);
       if (patch.status === 'todo') patch.done_at = null;
       try {
@@ -397,7 +421,6 @@ async function openStudent(id) {
         const r = db.student_steps.find(x => x.student_id === sid && x.step_key === st.key);
         if (r) Object.assign(r, patch); else db.student_steps.push({ student_id: sid, step_key: st.key, ...patch });
         stu(sid).last_activity_at = new Date().toISOString();
-        if (st.key === 'visa_result' && patch.data.result === 'Refused' && stu(sid).status === 'active') toast('Tip: set status to "Visa refused" in Profile if they are deciding', 'ok');
         toast(verify ? 'Verified ✓' : 'Saved');
         Object.assign(st, patch);
         row.replaceWith(adminStepRow(sid, st));
@@ -410,7 +433,7 @@ async function openStudent(id) {
 
 // ---------------- settings ----------------
 const SETTINGS = {
-  programs: { label: 'Programs', pk: 'id', cols: [['name', 'Name'], ['short_name', 'Short'], ['category', 'Category'], ['tuition_usd', 'Tuition USD', 'num'], ['pofc_usd', 'Proof of funds USD', 'num'], ['active', 'Active', 'bool'], ['visa_type', 'Visa', 'ro']] },
+  programs: { label: 'Programs', pk: 'id', cols: [['name', 'Name'], ['short_name', 'Short'], ['category', 'Category'], ['tuition_usd', 'Tuition USD', 'num'], ['pofc_usd', 'Proof of funds USD', 'num'], ['active', 'Active', 'bool']] },
   intakes: { label: 'Intakes', pk: 'id', add: true, cols: [['label', 'Label'], ['start_month', 'Start (1st of month)', 'date'], ['status', 'Status'], ['note', 'Note to students'], ['recommended', 'Recommended', 'bool'], ['active', 'Show', 'bool']] },
   fees: { label: 'Fees', pk: 'key', cols: [['label', 'Fee'], ['amount', 'Amount', 'num'], ['currency', 'Cur.'], ['payee', 'Paid to'], ['refundable', 'Refundable', 'bool'], ['note', 'Note']] },
   doctors: { label: 'CAAN doctors', pk: 'id', add: true, cols: [['grp', 'Group', 'grp'], ['name', 'Name'], ['address', 'Address'], ['phone', 'Phone'], ['email', 'Email'], ['active', 'Show', 'bool']] },
