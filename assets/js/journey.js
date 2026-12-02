@@ -238,7 +238,7 @@ export function renderPortal(root, p, opts = {}) {
     const body = $('.step-body', card);
     if (s.key === 'visa_result') { body.append(visaDecision(s)); return card; }
     if (s.key === 'doc_financial' && p.program) body.append(h(`<p class="pofc">Your program requires proof of financial capability of <b>${money(p.program.pofc_usd, 'USD')}</b>.</p>`));
-    if (fee) body.append(h(`<p class="fee">💳 ${money(s.key === 'tuition_transfer' ? p.program?.tuition_usd : fee.amount, fee.currency)} · paid to ${esc(fee.payee)} · ${fee.refundable ? 'refundable' : 'non-refundable'}${fee.note ? ` — ${esc(fee.note)}` : ''}</p>`));
+    if (fee) body.append(h(`<p class="fee">💳 ${feeAmount(s, fee, p)}Paid to ${esc(fee.payee)} · ${fee.refundable ? 'refundable' : 'non-refundable'}${fee.note ? ` — ${esc(fee.note)}` : ''}</p>`));
     if (s.key === 'sac_fee_1' || s.key === 'sac_fee_2') body.append(h(`<p class="muted small">${esc(p.settings.sac_bank_info || '')}</p>`));
     if (s.key === 'haa_application' && p.settings.haa_application_url) body.append(h(`<p><a href="${esc(p.settings.haa_application_url)}" target="_blank" rel="noopener">Open HAA application ↗</a></p>`));
     if (s.key === 'moest_noc' && p.settings.moest_noc_url) body.append(h(`<p><a href="${esc(p.settings.moest_noc_url)}" target="_blank" rel="noopener">MoEST NOC portal ↗</a></p>`));
@@ -365,3 +365,10 @@ function feesBlock(p) {
   return wrap;
 }
 
+
+// Fee line: show the amount only when the step title does not already state it.
+function feeAmount(s, fee, p) {
+  const amt = s.key === 'tuition_transfer' ? p.program?.tuition_usd : fee.amount;
+  if (amt != null && String(s.title).includes(Number(amt).toLocaleString('en-US'))) return '';
+  return `${money(amt, fee.currency)} · `;
+}
