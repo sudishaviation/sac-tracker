@@ -15,6 +15,8 @@ const nextTitle = t => /^(.*\S) paid$/.test(t) ? 'Pay ' + t.replace(/ paid$/, ''
 export function renderPortal(root, p, opts = {}) {
   const editable = p.viewer === 'student' && opts.onSave;
   const state = root._state || (root._state = { tab: 'visa', open: {} });
+  // Fields marked admin:true are kept by SAC only and never shown to students.
+  p.steps.forEach(s => { s.fields = (s.fields || []).filter(f => !f.admin); });
   const steps = p.steps, keyed = byKey(steps);
   const vStage = currentStage(steps, 'visa');
   const stageInfo = STAGES.visa[Math.min(vStage, 7) - 1];
@@ -180,7 +182,7 @@ export function renderPortal(root, p, opts = {}) {
         const missing = requiredMissing(keyed[key], data);
         if (missing) { toast(`Please fill: ${missing}`, 'err'); return; }
       }
-      const done = act === 'undo' ? false : act === 'state' ? data.state === 'Done' : true;
+      const done = act === 'undo' ? false : act === 'state' ? data.state === ((keyed[key].fields.find(f => f.k === 'state') || {}).o || []).slice(-1)[0] : true;
       await save(key, done, data);
     }
   };
@@ -237,12 +239,12 @@ export function renderPortal(root, p, opts = {}) {
       </div></article>`);
     const body = $('.step-body', card);
     if (s.key === 'visa_result') { body.append(visaDecision(s)); return card; }
-    if (s.key === 'doc_financial' && p.program) body.append(h(`<p class="pofc">Your program requires proof of financial capability of <b>${money(p.program.pofc_usd, 'USD')}</b>.</p>`));
+    if (s.key === 'doc_transcripts' && p.program) body.append(h(`<p class="pofc">Your program requires proof of financial capability of <b>${money(p.program.pofc_usd, 'USD')}</b>.</p>`));
     if (fee) body.append(h(`<p class="fee">💳 ${feeAmount(s, fee, p)}Paid to ${esc(fee.payee)} · ${fee.refundable ? 'refundable' : 'non-refundable'}${fee.note ? ` — ${esc(fee.note)}` : ''}</p>`));
     if (s.key === 'sac_fee_1' || s.key === 'sac_fee_2') body.append(h(`<p class="muted small">${esc(p.settings.sac_bank_info || '')}</p>`));
     if (s.key === 'haa_application' && p.settings.haa_application_url) body.append(h(`<p><a href="${esc(p.settings.haa_application_url)}" target="_blank" rel="noopener">Open HAA application ↗</a></p>`));
     if (s.key === 'moest_noc' && p.settings.moest_noc_url) body.append(h(`<p><a href="${esc(p.settings.moest_noc_url)}" target="_blank" rel="noopener">MoEST NOC portal ↗</a></p>`));
-    if (s.key === 'caan_noc_docs' && p.settings.caan_fssd) body.append(h(`<p class="muted small">${esc(p.settings.caan_fssd)}</p>`));
+    if (s.key === 'caan_noc' && p.settings.caan_fssd) body.append(h(`<p class="muted small">${esc(p.settings.caan_fssd)}</p>`));
     if (exp) body.append(h(`<p class="expect ${exp.overdue ? 'late' : ''}">🕒 Expected ${fmtDate(exp.from, { day: 'numeric', month: 'short' })} – ${fmtDate(exp.to)}${exp.overdue ? ' · taking longer than usual, SAC is following up' : ''}</p>`));
     if (s.status === 'done' && s.done_at && !s.fields.some(f => f.k === 'date')) body.append(h(`<p class="muted small">Completed ${fmtDate(s.done_at)}</p>`));
 

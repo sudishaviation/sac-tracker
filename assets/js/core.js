@@ -150,7 +150,7 @@ export function studentWarnings(p) {
   const keyed = byKey(p.steps);
   const past = ['visa_granted', 'studying', 'completed'].includes(p.student?.status);
   if (!past && p.intake?.note && !p.intake.recommended) w.push({ kind: 'warn', text: `${p.intake.label}: ${p.intake.note}` });
-  const exp = keyed.doc_passport?.data?.passport_expiry;
+  const exp = keyed.doc_transcripts?.data?.passport_expiry;
   if (!past && exp && p.intake) {
     const limit = new Date(toDate(p.intake.start_month)); limit.setMonth(limit.getMonth() + 6);
     if (toDate(exp) < limit) w.push({ kind: 'warn', text: `Your passport expires on ${fmtDate(exp)}. Talk to SAC about renewing it before your visa interview.` });
@@ -185,7 +185,7 @@ export function adminAlerts(stu, p) {
     if (keyed.moest_noc && !isComplete(keyed.moest_noc) && left <= 21 && left >= -30)
       out.push({ level: 'red', text: `NOCs not done — intake in ${left} days` });
   }
-  const exp = keyed.doc_passport?.data?.passport_expiry;
+  const exp = keyed.doc_transcripts?.data?.passport_expiry;
   if (exp && p.intake) {
     const limit = new Date(toDate(p.intake.start_month)); limit.setMonth(limit.getMonth() + 6);
     if (toDate(exp) < limit) out.push({ level: 'amber', text: `Passport expires ${fmtDate(exp)}` });
