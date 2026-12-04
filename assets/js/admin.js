@@ -214,15 +214,14 @@ function renderAdd(v) {
     <form id="addForm"><div class="formgrid">
       <div class="field"><label>Full name *</label><input name="full_name" required></div>
       <div class="field"><label>Email</label><input name="email" type="email"></div>
-      <div class="field"><label>Phone / WhatsApp</label><input name="phone"></div>
-      <div class="field"><label>Date of birth</label><input name="dob" type="date"></div>
+      <div class="field"><label>Phone / WhatsApp *</label><input name="phone" required inputmode="tel"></div>
       <div class="field"><label>Program *</label><select name="program_id" required>${programOpts()}</select></div>
       <input type="hidden" name="visa_type" value="F-1">
       <div class="field"><label>Intake *</label><select name="intake_id" required>${intakeOpts()}</select></div>
-      <div class="field"><label>Lead source *</label><select name="lead_source" required>${opts(LEAD_SOURCES.map(x => [x, x]), '', 'How did they find us?')}</select></div>
+      <div class="field"><label>Lead source</label><select name="lead_source">${opts(LEAD_SOURCES.map(x => [x, x]), '', 'How did they find us?')}</select></div>
       <div class="field" style="grid-column:1/-1"><label>Where are they now? *</label><select name="stage">
         <option value="new">New applicant — starting from zero</option>
-        <option value="visa_granted">Visa already granted — awaiting departure</option>
+        <option value="visa_granted">Visa approved — awaiting departure</option>
         <option value="studying">Already studying at HAA</option></select></div>
     </div>
     <div id="existingBox" class="card" style="display:none;background:var(--sky)"><h4 style="margin:0 0 6px">Existing student details</h4>
@@ -230,16 +229,10 @@ function renderAdd(v) {
       <div class="formgrid">
       <div class="field"><label>HAA student ID</label><input name="haa_student_id"></div>
       <div class="field"><label>Actual start date</label><input name="start_date" type="date"></div>
-      <div class="field"><label>Expected completion</label><input name="expected_end_date" type="date"></div>
-      <div class="field"><label>Data consent recorded on</label><input name="consent_recorded_on" type="date"></div></div>
-      <p class="muted small">If consent was given offline (signed form / email), enter that date. Otherwise the student accepts it on first login.</p></div>
+      <div class="field"><label>Expected completion</label><input name="expected_end_date" type="date"></div></div></div>
     <div id="ageWarn"></div><button class="btn" type="submit">Create student</button></form><div id="created"></div></div>`));
   const f = $('#addForm');
   f.stage.onchange = () => { $('#existingBox').style.display = f.stage.value === 'new' ? 'none' : 'block'; };
-  f.dob.onchange = () => {
-    const age = (new Date() - new Date(f.dob.value)) / (365.25 * 864e5);
-    $('#ageWarn').innerHTML = f.dob.value && age < 18 ? `<div class="notice warn">This student is under 18 — not eligible yet.</div>` : '';
-  };
   f.intake_id.onchange = () => {
     const i = db.intakes.find(x => String(x.id) === f.intake_id.value);
     $('#ageWarn').innerHTML = f.stage.value === 'new' && i?.note && !i.recommended ? `<div class="notice warn">${esc(i.note)}</div>` : '';
