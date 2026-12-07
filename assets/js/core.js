@@ -22,9 +22,10 @@ export const STAGES = {
 };
 
 export const STATUS_LABEL = { todo: 'To do', pending: 'Waiting for SAC to confirm', done: 'Done', na: 'Not needed' };
-export const STUDENT_STATUS = { active: 'Active', deferred: 'Deferred', withdrawn: 'Withdrawn', visa_refused: 'Visa refused', visa_granted: 'Visa granted – awaiting departure', studying: 'Studying at HAA', completed: 'Graduated' };
-export const LEAD_SOURCES = ['Instagram', 'Facebook', 'Google Ads', 'Website', 'TikTok', 'Expo', 'Other'];
-export const WITHDRAW_REASONS = ['Finance', 'Family', 'Chose another school', 'Visa refused', 'Personal / health', 'No response', 'Other'];
+export const STUDENT_STATUS = { active: 'Active', deferred: 'Deferred', withdrawn: 'Closed', visa_refused: 'Visa refused', visa_granted: 'Visa granted – awaiting departure', studying: 'Studying at HAA', completed: 'Graduated' };
+export const LEAD_SOURCES = ['Referral (friend / student / family)', 'Instagram', 'Facebook', 'Google Ads', 'Website', 'TikTok', 'Expo', 'Walk-in / office', 'Seminar / school visit', 'Other'];
+export const leadBase = v => (v && v.startsWith('Other:') ? 'Other' : v || '');
+export const WITHDRAW_REASONS = ['Visa refused twice', 'Student withdrew', 'Funding / sponsor issue', 'Chose another college or country', 'Family / personal', 'No response', 'Other'];
 export const DOCTOR_GROUPS = { physical: 'Physical & Mental', ent: 'Ear, Nose, Throat & Hearing', eye: 'Eye, Vision & Colour' };
 // Fees whose payment is shown by a step other than the one carrying fee_key
 const EXTRA_FEE_STEP = { haa_registration: 'haa_fees' };
@@ -135,11 +136,11 @@ export function feeRows(p) {
   return p.fees.map(f => {
     const stepKey = EXTRA_FEE_STEP[f.key] || (p.steps.find(s => s.fee_key === f.key) || {}).key;
     const step = keyed[stepKey];
-    let amount = f.amount;
+    let amount = step?.data?.amount ? Number(step.data.amount) : f.amount;
     if (f.key === 'tuition' && p.program) amount = p.program.tuition_usd;
     const optional = step?.optional;
     let state = 'todo';
-    if (step) state = step.status === 'done' ? 'paid' : step.status === 'pending' ? 'pending' : step.status === 'na' ? 'na' : 'todo';
+    if (step) state = step.data?.waived ? 'waived' : step.status === 'done' ? 'paid' : step.status === 'pending' ? 'pending' : step.status === 'na' ? 'na' : 'todo';
     return { ...f, amount, step, state, optional };
   });
 }

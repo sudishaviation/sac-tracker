@@ -2,7 +2,7 @@ import { getApi, DEMO } from './api.js';
 import {
   $, $$, h, esc, money, fmtDate, fmtDateTime, toast, copy, basePath, parentLink, buildPayload, adminAlerts,
   STAGES, STATUS_LABEL, STUDENT_STATUS, LEAD_SOURCES, WITHDRAW_REASONS, DOCTOR_GROUPS, currentStage, nextAction,
-  byKey, isComplete, daysBetween, reminderItems,
+  byKey, isComplete, daysBetween, reminderItems, leadBase,
 } from './core.js';
 
 const api = await getApi();
@@ -154,8 +154,8 @@ function renderDash(v) {
 
   const lead = h(`<div class="card"><h3>Lead sources</h3><table class="tbl"><thead><tr><th>Source</th><th>Students</th><th>Visas</th></tr></thead><tbody></tbody></table></div>`);
   LEAD_SOURCES.forEach(src => {
-    const n = db.students.filter(s => s.lead_source === src).length; if (!n) return;
-    const vis = granted.filter(s => s.lead_source === src).length;
+    const n = db.students.filter(s => leadBase(s.lead_source) === src).length; if (!n) return;
+    const vis = granted.filter(s => leadBase(s.lead_source) === src).length;
     $('tbody', lead).append(h(`<tr><td>${src}</td><td>${n}</td><td>${vis}</td></tr>`));
   });
   g.children[1].append(lead);
@@ -204,6 +204,22 @@ function renderStudents(v) {
   v.onclick = e => { const o = e.target.closest('[data-open]'); if (o) openStudent(o.dataset.open); };
 }
 
+// Lead source: a fixed list; "Other" needs a short note and is stored as "Other: <note>".
+function leadField(val, required = false) {
+  const base = leadBase(val), note = val && val.startsWith('Other:') ? val.slice(6).trim() : '';
+  return `<div class="field"><label>Lead source</label><select name="lead_source" data-lead>${opts(LEAD_SOURCES.map(x => [x, x]), base, 'How did they find us?')}</select>
+    <input name="lead_other" placeholder="Other — please say what" value="${esc(note)}" style="margin-top:6px;${base === 'Other' ? '' : 'display:none'}"></div>`;
+}
+function wireLead(form) {
+  const sel = form.querySelector('[data-lead]'), other = form.lead_other;
+  sel.addEventListener('change', () => { other.style.display = sel.value === 'Other' ? '' : 'none'; });
+}
+function leadValue(data) {
+  const v = data.lead_source === 'Other' ? (data.lead_other?.trim() ? `Other: ${data.lead_other.trim()}` : null) : (data.lead_source || null);
+  delete data.lead_other;
+  if (data.lead_source === 'Other' && !v) throw new Error('Please say what "Other" lead source is');
+  return v;
+}
 function opts(list, val, blank = '') { return (blank !== null ? `<option value="">${blank}</option>` : '') + list.map(([k, l]) => `<option value="${esc(k)}" ${String(k) === String(val ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join(''); }
 const programOpts = v => opts(db.programs.filter(p => p.active || p.id === v).map(p => [p.id, `${p.category} · ${p.name.replace('HAA – ', '')}`]), v, 'Choose program…');
 const intakeOpts = v => opts(db.intakes.filter(i => i.active || i.id === v).map(i => [i.id, `${i.label} — ${i.status}${i.recommended ? ' ★' : ''}`]), v, 'Choose intake…');
@@ -218,7 +234,7 @@ function renderAdd(v) {
       <div class="field"><label>Program *</label><select name="program_id" required>${programOpts()}</select></div>
       <input type="hidden" name="visa_type" value="F-1">
       <div class="field"><label>Intake *</label><select name="intake_id" required>${intakeOpts()}</select></div>
-      <div class="field"><label>Lead source</label><select name="lead_source">${opts(LEAD_SOURCES.map(x => [x, x]), '', 'How did they find us?')}</select></div>
+      ${leadField('')}
       <div class="field" style="grid-column:1/-1"><label>Where are they now? *</label><select name="stage">
         <option value="new">New applicant — starting from zero</option>
         <option value="visa_granted">Visa approved — awaiting departure</option>
@@ -232,6 +248,7 @@ function renderAdd(v) {
       <div class="field"><label>Expected completion</label><input name="expected_end_date" type="date"></div></div></div>
     <div id="ageWarn"></div><button class="btn" type="submit">Create student</button></form><div id="created"></div></div>`));
   const f = $('#addForm');
+  wireLead(f);
   f.stage.onchange = () => { $('#existingBox').style.display = f.stage.value === 'new' ? 'none' : 'block'; };
   f.intake_id.onchange = () => {
     const i = db.intakes.find(x => String(x.id) === f.intake_id.value);
@@ -241,6 +258,7 @@ function renderAdd(v) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(f));
     try {
+      data.lead_source = leadValue(data);
       const r = await api.adminCreateStudent(data);
       await reload(); view = 'add'; render();
       const s = { ...data, code: r.code };
@@ -290,6 +308,39 @@ async function openStudent(id) {
   };
 
   // profile
+  // ---- close / reopen case (status "withdrawn" is shown as "Closed") ----
+  const today = new Date().toISOString().slice(0, 10);
+  const cc = s.status === 'withdrawn'
+    ? h(`<div class="card"><h3>Case closed</h3>
+        <p>Closed ${s.closed_on ? `on <b>${esc(fmtDate(s.closed_on))}</b>` : ''}${s.status_reason ? ` · ${esc(s.status_reason)}` : ''}${s.closed_note ? ` — ${esc(s.closed_note)}` : ''}</p>
+        <p class="muted small">The student only sees “This case is closed”. Records are deleted 12 months after the last activity (privacy notice).</p>
+        <button class="btn small" data-reopen>Reopen case</button></div>`)
+    : h(`<div class="card"><h3>Close case</h3><div class="formgrid">
+        <div class="field"><label>Reason *</label><select data-cr>${opts(WITHDRAW_REASONS.map(x => [x, x]), '', 'Choose…')}</select></div>
+        <div class="field"><label>Date</label><input type="date" data-cd value="${today}"></div></div>
+        <div class="field"><label>Remark (required for “Other”)</label><input data-cn placeholder="Short note"></div>
+        <button class="btn ghost small" data-close>Close case…</button></div>`);
+  body.append(cc);
+  cc.onclick = async e => {
+    if (e.target.closest('[data-close]')) {
+      const reason = $('[data-cr]', cc).value, note = $('[data-cn]', cc).value.trim(), on = $('[data-cd]', cc).value || today;
+      if (!reason) { toast('Choose a reason', 'err'); return; }
+      if (reason === 'Other' && !note) { toast('Add a remark for “Other”', 'err'); return; }
+      if (!confirm(`Close ${s.full_name}'s case?\n\nThey will only see “This case is closed”. You can reopen it later.`)) return;
+      const patch = { status: 'withdrawn', status_reason: reason, closed_on: on, closed_note: note || null };
+      try { await api.adminSaveStudent(id, patch); Object.assign(s, patch); toast('Case closed'); render(); openStudent(id); }
+      catch (err) { toast(err.message, 'err'); }
+    }
+    if (e.target.closest('[data-reopen]')) {
+      if (!confirm(`Reopen ${s.full_name}'s case? Their journey becomes visible again.`)) return;
+      const hist = `Closed ${s.closed_on || ''}: ${s.status_reason || ''}${s.closed_note ? ` (${s.closed_note})` : ''}; reopened ${today}`;
+      const patch = { status: 'active', status_reason: null, closed_on: null, closed_note: null,
+        internal_notes: [s.internal_notes, hist].filter(Boolean).join('\n') };
+      try { await api.adminSaveStudent(id, patch); Object.assign(s, patch); toast('Case reopened'); render(); openStudent(id); }
+      catch (err) { toast(err.message, 'err'); }
+    }
+  };
+
   const prof = h(`<div class="card"><h3>Profile & status</h3><form><div class="formgrid">
     <div class="field"><label>Full name</label><input name="full_name" value="${esc(s.full_name)}"></div>
     <div class="field"><label>Email</label><input name="email" value="${esc(s.email || '')}"></div>
@@ -298,19 +349,21 @@ async function openStudent(id) {
     <div class="field"><label>Program</label><select name="program_id">${programOpts(s.program_id)}</select></div>
     <div class="field"><label>Intake</label><select name="intake_id">${intakeOpts(s.intake_id)}</select></div>
     <input type="hidden" name="visa_type" value="${esc(s.visa_type || 'F-1')}">
-    <div class="field"><label>Lead source</label><select name="lead_source">${opts(LEAD_SOURCES.map(x => [x, x]), s.lead_source, '—')}</select></div>
+    ${leadField(s.lead_source)}
     <div class="field"><label>HAA student ID</label><input name="haa_student_id" value="${esc(s.haa_student_id || '')}"></div>
     <div class="field"><label>Actual start date</label><input name="start_date" type="date" value="${esc(s.start_date || '')}"></div>
     <div class="field"><label>Expected completion</label><input name="expected_end_date" type="date" value="${esc(s.expected_end_date || '')}"></div>
     <div class="field"><label>Consent recorded offline on</label><input name="consent_recorded_on" type="date" value="${esc(s.consent_recorded_on || '')}"></div>
-    <div class="field"><label>Status</label><select name="status">${opts(Object.entries(STUDENT_STATUS), s.status, null)}</select></div>
-    <div class="field"><label>Reason (withdrawn / deferred / refused)</label><select name="status_reason">${opts(WITHDRAW_REASONS.map(x => [x, x]), s.status_reason, '—')}</select></div>
+    <div class="field"><label>Status</label><select name="status">${opts(Object.entries(STUDENT_STATUS).filter(([k]) => k !== 'withdrawn' || s.status === 'withdrawn'), s.status, null)}</select></div>
+    <div class="field"><label>Reason (closed / deferred / refused)</label><select name="status_reason">${opts(WITHDRAW_REASONS.map(x => [x, x]), s.status_reason, '—')}</select></div>
     </div><div class="field"><label>Internal notes (SAC only)</label><textarea name="internal_notes" rows="3">${esc(s.internal_notes || '')}</textarea></div>
     <button class="btn small" type="submit">Save profile</button></form></div>`);
   body.append(prof);
+  wireLead($('form', prof));
   $('form', prof).onsubmit = async e => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
+    try { data.lead_source = leadValue(data); } catch (err) { toast(err.message, 'err'); return; }
     data.intake_id = data.intake_id ? Number(data.intake_id) : null; data.dob = data.dob || null;
     for (const k of ['lead_source', 'status_reason', 'program_id', 'haa_student_id', 'start_date', 'expected_end_date', 'consent_recorded_on']) data[k] = data[k] || null;
     try { await api.adminSaveStudent(id, data); Object.assign(s, data); toast('Profile saved'); render(); openStudent(id); }
@@ -383,10 +436,10 @@ async function openStudent(id) {
     st.fields.forEach(f => {
       const v = st.data?.[f.k];
       let inp;
-      if (f.t === 'check') inp = `<label class="check" style="padding:6px 8px"><input type="checkbox" data-k="${f.k}" ${v ? 'checked' : ''}><span>${esc(f.l)}</span></label>`;
+      if (f.t === 'check') inp = `<label class="check" style="padding:6px 8px"><input type="checkbox" data-k="${f.k}" ${v ? 'checked' : ''}><span>${esc(f.l)}${f.admin ? ' <span class="tag">SAC only</span>' : ''}</span></label>`;
       else if (f.t === 'select') inp = `<div class="field"><label>${esc(f.l)}</label><select data-k="${f.k}">${opts((f.o || []).map(o => [o, o]), v, '—')}</select></div>`;
       else if (f.t === 'doctor') inp = `<div class="field"><label>${esc(f.l)}</label><select data-k="${f.k}">${opts(db.doctors.filter(x => x.grp === f.o[0]).map(x => [x.id, x.name]), v, '—')}</select></div>`;
-      else inp = `<div class="field"><label>${esc(f.l)}</label><input type="${f.t === 'date' ? 'date' : f.t === 'datetime' ? 'datetime-local' : 'text'}" data-k="${f.k}" value="${esc(v || '')}"></div>`;
+      else inp = `<div class="field"><label>${esc(f.l)}${f.admin ? ' <span class="tag">SAC only</span>' : ''}</label><input type="${f.t === 'date' ? 'date' : f.t === 'datetime' ? 'datetime-local' : f.t === 'number' ? 'number' : 'text'}" data-k="${f.k}" value="${esc(v ?? '')}"></div>`;
       const node = h(inp);
       if (f.show) { node.dataset.showk = f.show.k; node.dataset.showv = f.show.v.join('|'); }
       data.append(node);
@@ -406,6 +459,7 @@ async function openStudent(id) {
       $$('[data-k]', row).forEach(i => { patch.data[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
       patch.data = { ...st.data, ...patch.data };
       patch.status = verify ? 'done' : $('[data-f="status"]', row).value;
+      if (st.fee_key && patch.data.waived) patch.status = 'na';
       if (st.key === 'visa_result') patch.status = { Approved: 'done', 'Pink slip': 'pending', Refused: 'pending' }[patch.data.result] || 'todo';
       patch.done_at = $('[data-f="done_at"]', row).value || (patch.status === 'done' ? (patch.data.date || new Date().toISOString().slice(0, 10)) : null);
       if (patch.status === 'todo') patch.done_at = null;

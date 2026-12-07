@@ -17,6 +17,8 @@ export function renderPortal(root, p, opts = {}) {
   const state = root._state || (root._state = { tab: 'visa', open: {} });
   // Fields marked admin:true are kept by SAC only and never shown to students.
   p.steps.forEach(s => { s.fields = (s.fields || []).filter(f => !f.admin); });
+  // The Google review step only appears once the visa is approved.
+  p.steps = p.steps.filter(s => s.key !== 'google_review' || p.steps.some(v => v.key === 'visa_result' && v.status === 'done'));
   const steps = p.steps, keyed = byKey(steps);
   const vStage = currentStage(steps, 'visa');
   const stageInfo = STAGES.visa[Math.min(vStage, 7) - 1];
@@ -50,8 +52,9 @@ export function renderPortal(root, p, opts = {}) {
   </section>`));
 
   if (p.student.status && p.student.status !== 'active') {
-    const label = { deferred: 'Your application is deferred.', withdrawn: 'Your application is withdrawn.', visa_refused: 'Visa refused — talk to SAC about your options.', completed: 'Journey complete. Welcome to HAA!', visa_granted: 'Visa granted. Next: departure steps and travel.', studying: 'You are studying at HAA. Keep this page for your records.' }[p.student.status];
+    const label = { deferred: 'Your application is deferred.', withdrawn: 'This case is closed. Contact SAC if you want to restart.', visa_refused: 'Visa refused — talk to SAC about your options.', completed: 'Journey complete. Welcome to HAA!', visa_granted: 'Visa granted. Next: departure steps and travel.', studying: 'You are studying at HAA. Keep this page for your records.' }[p.student.status];
     if (label) root.append(h(`<div class="notice info">${esc(label)}</div>`));
+    if (p.student.status === 'withdrawn') return;   // closed case: show only the closed message
   }
   if ((p.student.visa_attempt || 1) > 1) {
     const hist = (p.student.visa_history || []).map(x => `Attempt ${x.attempt}: ${x.result}${x.reason ? ` (${x.reason})` : ''}${x.date ? ` on ${fmtDate(x.date)}` : ''}`).join(' · ');
@@ -226,7 +229,7 @@ export function renderPortal(root, p, opts = {}) {
   }
 
   function stepCard(s, locked) {
-    const canEdit = editable && !locked && studentCanEdit(s) && p.student.status !== 'withdrawn';
+    const canEdit = editable && !locked && studentCanEdit(s) && p.student.status !== 'withdrawn' && !s.data?.waived;
     const fee = s.fee_key ? p.fees.find(f => f.key === s.fee_key) : null;
     const exp = expectation(s, keyed);
     const icon = s.status === 'done' ? '✓' : s.status === 'pending' ? '⏳' : s.status === 'na' ? '–' : '';
@@ -234,14 +237,15 @@ export function renderPortal(root, p, opts = {}) {
       <div class="tick">${icon}</div>
       <div class="step-body">
         <div class="step-title">${esc(s.title)} ${s.optional ? '<span class="tag">optional</span>' : ''}
-          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${s.key === 'visa_result' && s.status === 'pending' ? 'In progress' : STATUS_LABEL[s.status]}</span>` : ''}</div>
+          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${s.data?.waived ? 'Waived' : s.key === 'visa_result' && s.status === 'pending' ? 'In progress' : STATUS_LABEL[s.status]}</span>` : ''}</div>
         ${s.help ? `<p class="help">${linkify(s.help)}</p>` : ''}
       </div></article>`);
     const body = $('.step-body', card);
     if (s.key === 'visa_result') { body.append(visaDecision(s)); return card; }
     if (s.key === 'doc_transcripts' && p.program) body.append(h(`<p class="pofc">Your program requires proof of financial capability of <b>${money(p.program.pofc_usd, 'USD')}</b>.</p>`));
-    if (fee) body.append(h(`<p class="fee">💳 ${feeAmount(s, fee, p)}Paid to ${esc(fee.payee)} · ${fee.refundable ? 'refundable' : 'non-refundable'}${fee.note ? ` — ${esc(fee.note)}` : ''}</p>`));
-    if (s.key === 'sac_fee_1' || s.key === 'sac_fee_2') body.append(h(`<p class="muted small">${esc(p.settings.sac_bank_info || '')}</p>`));
+    if (fee && s.data?.waived) body.append(h(`<p class="fee">💳 Waived by SAC — nothing to pay.</p>`));
+    else if (fee) body.append(h(`<p class="fee">💳 ${feeAmount(s, fee, p)}Paid to ${esc(fee.payee)} · ${fee.refundable ? 'refundable' : 'non-refundable'}${fee.note ? ` — ${esc(fee.note)}` : ''}</p>`));
+    // How to pay SAC is in the step text ("Contact SAC for payment details").
     if (s.key === 'haa_application' && p.settings.haa_application_url) body.append(h(`<p><a href="${esc(p.settings.haa_application_url)}" target="_blank" rel="noopener">Open HAA application ↗</a></p>`));
     if (s.key === 'moest_noc' && p.settings.moest_noc_url) body.append(h(`<p><a href="${esc(p.settings.moest_noc_url)}" target="_blank" rel="noopener">MoEST NOC portal ↗</a></p>`));
     if (s.key === 'caan_noc' && p.settings.caan_fssd) body.append(h(`<p class="muted small">${esc(p.settings.caan_fssd)}</p>`));
@@ -358,10 +362,10 @@ function feesBlock(p) {
   const tbl = h(`<div class="card"><h3>Fees & payments</h3><div class="fees"></div>
     <p class="muted small">SAC only receives the SAC service fee. All other fees are paid directly to HAA, the US government, CAAN, MoEST or doctors — SAC is not involved in their refunds.</p></div>`);
   const list = $('.fees', tbl);
-  const label = { paid: '✓ Paid', pending: '⏳ Awaiting SAC confirmation', todo: 'Not yet', na: 'Not needed' };
+  const label = { paid: '✓ Paid', pending: '⏳ Awaiting SAC confirmation', todo: 'Not yet', na: 'Not needed', waived: '✓ Waived' };
   rows.forEach(r => list.append(h(`<div class="fee-row ${r.state}">
     <div><b>${esc(r.label)}</b>${r.optional ? ' <span class="tag">optional</span>' : ''}<small>${esc(r.payee)} · ${r.refundable ? 'refundable' : 'non-refundable'}${r.note ? ` — ${esc(r.note)}` : ''}</small></div>
-    <div class="amt">${money(r.amount, r.currency)}</div>
+    <div class="amt">${r.state === 'waived' ? '—' : money(r.amount, r.currency)}</div>
     <div class="state s-${r.state}">${label[r.state]}</div></div>`)));
   wrap.append(tbl);
   return wrap;
@@ -370,7 +374,7 @@ function feesBlock(p) {
 
 // Fee line: show the amount only when the step title does not already state it.
 function feeAmount(s, fee, p) {
-  const amt = s.key === 'tuition_transfer' ? p.program?.tuition_usd : fee.amount;
+  const amt = s.key === 'tuition_transfer' ? p.program?.tuition_usd : (s.data?.amount ? Number(s.data.amount) : fee.amount);
   if (amt != null && String(s.title).includes(Number(amt).toLocaleString('en-US'))) return '';
   return `${money(amt, fee.currency)} · `;
 }
