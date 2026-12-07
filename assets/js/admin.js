@@ -2,7 +2,7 @@ import { getApi, DEMO } from './api.js';
 import {
   $, $$, h, esc, money, fmtDate, fmtDateTime, toast, copy, basePath, parentLink, buildPayload, adminAlerts,
   STAGES, STATUS_LABEL, STUDENT_STATUS, LEAD_SOURCES, WITHDRAW_REASONS, DOCTOR_GROUPS, currentStage, nextAction,
-  byKey, isComplete, daysBetween, reminderItems, leadBase,
+  byKey, isComplete, daysBetween, reminderItems, leadBase, CHANGE_TYPES, ROUND_RESET,
 } from './core.js';
 
 const api = await getApi();
@@ -39,7 +39,8 @@ const intakeLabel = id => db.intakes.find(i => i.id === id)?.label || '—';
 function rowAlerts(s) { return adminAlerts(s, P(s.id)); }
 function stageText(p) {
   const v = currentStage(p.steps, 'visa');
-  return v > 7 ? 'Visa done' : `${v}/7 ${STAGES.visa[v - 1].name}`;
+  const n = STAGES.visa.length;
+  return v > n ? 'Visa done' : `${v}/${n} ${STAGES.visa[v - 1].name}`;
 }
 function nextText(p) {
   const n = nextAction(p);
@@ -387,20 +388,45 @@ async function openStudent(id) {
     catch (err) { toast(err.message, 'err'); }
   };
 
-  // visa attempts
-  const vrData = p.steps.find(x => x.key === 'visa_result')?.data || {};
-  const maxAttempts = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
-  if (vrData.result === 'Refused') {
-    const can = (s.visa_attempt || 1) < maxAttempts;
-    const box = h(`<div class="card"><h3>Visa refused${vrData.refusal_reason ? ` (${esc(vrData.refusal_reason)})` : ''} · attempt ${s.visa_attempt || 1} of ${maxAttempts}</h3>
-      <p class="small muted">${can ? 'Starting the next attempt saves this one to history and gives the student fresh to-dos: new I-20, visa fee, DS-160, interview.' : 'No further attempt allowed. Close the case: set status to Withdrawn in Profile and pick a reason.'}</p>
-      ${can ? '<button class="btn small" id="startAtt">Start attempt ' + ((s.visa_attempt || 1) + 1) + '</button>' : ''}</div>`);
+  // rounds: reapply for the visa, change program, postpone start (each needs a fresh I-20)
+  {
+    const H = s.visa_history || [], cr = s.change_request, vr = p.steps.find(x => x.key === 'visa_result')?.data || {};
+    const maxAttempts = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
+    const approved = vr.result === 'Approved';
+    const CAND = [['i20_reissue', 'Fresh I-20'], ['sevis_fee', 'SEVIS fee (only if older than 12 months)'], ['tsa_fee', 'TSA fee'], ['ds160', 'DS-160 & visa fee'], ['interview_prep', 'Interview prep'], ['visa_interview', 'Interview booking'], ['visa_result', 'Visa decision']];
+    const defType = cr && ROUND_RESET[cr.type] ? cr.type : vr.result === 'Refused' ? 'reapply' : 'postpone';
+    const defaults = t => ROUND_RESET[t].filter(k => !(approved && t !== 'reapply' && !['i20_reissue'].includes(k)));
+    const open = !!cr || vr.result === 'Refused';
+    const box = h(`<details class="card" ${open ? 'open' : ''}><summary style="cursor:pointer;font-weight:600;color:var(--navy)">Rounds & changes · round ${s.round || 1} · visa attempts ${s.visa_attempt || 1}</summary>
+      ${cr ? `<div class="notice warn" style="margin-top:10px"><b>Student asked:</b> ${esc(CHANGE_TYPES[cr.type] || cr.type)}${cr.note ? ` — “${esc(cr.note)}”` : ''}${cr.at ? ` <span class="muted small">(${esc(fmtDate(cr.at))})</span>` : ''}
+        ${cr.type === 'stop' ? '<div class="small" style="margin-top:6px">Call the student first. If they confirm, use “Close case” below.</div>' : ''}
+        <div style="margin-top:8px"><button class="btn small ghost" data-crclear>Clear request</button></div></div>` : ''}
+      ${H.length ? `<div class="small" style="margin:10px 0">${H.map(x => `<div style="padding:3px 0;border-top:1px solid var(--line)">Round ${x.round || x.attempt}: ${esc([x.program, x.intake].filter(Boolean).join(', '))}${x.sevis_id ? ` · SEVIS ${esc(x.sevis_id)}` : ''}${x.result ? ` · visa ${esc(x.result)}${x.reason ? ` (${esc(x.reason)})` : ''}${x.date ? ` ${esc(fmtDate(x.date))}` : ''}` : ''}${x.next ? ` → ${esc({ reapply: 'reapply', program: 'program change', postpone: 'postponed' }[x.next] || x.next)}` : ''}</div>`).join('')}</div>` : ''}
+      ${(s.visa_attempt || 1) >= maxAttempts ? `<p class="small muted">${s.visa_attempt} visa attempts so far — another attempt only after an in-person meeting with SAC.</p>` : ''}
+      <div class="formgrid" style="margin-top:10px">
+        <div class="field"><label>New round for</label><select data-rt>${opts(Object.entries(ROUND_RESET).map(([k]) => [k, CHANGE_TYPES[k]]), defType, null)}</select></div>
+        <div class="field"><label>Program</label><select data-rp>${opts(db.programs.filter(x => x.active || x.id === s.program_id).map(x => [x.id, x.name]), s.program_id, null)}</select></div>
+        <div class="field"><label>Intake</label><select data-ri>${opts(db.intakes.filter(x => x.active || x.id === s.intake_id).map(x => [x.id, x.label]), s.intake_id, null)}</select></div>
+      </div>
+      <div class="field"><label>Steps to redo (the old records are kept)</label><div data-rs class="checks"></div></div>
+      <button class="btn small" data-round>Start round ${(s.round || 1) + 1}</button></details>`);
     body.append(box);
-    const btn = $('#startAtt', box);
-    if (btn) btn.onclick = async () => {
-      if (!confirm('Start attempt ' + ((s.visa_attempt || 1) + 1) + '? This resets the visa to-dos for this student (the old result is kept in history).')) return;
-      try { await api.adminStartAttempt2(id); await reload(); openStudent(id); toast('Next attempt started'); }
-      catch (err) { toast(err.message, 'err'); }
+    const drawChecks = t => { $('[data-rs]', box).innerHTML = CAND.filter(([k]) => p.steps.some(x => x.key === k) || k === 'i20_reissue').map(([k, l]) => `<label class="check"><input type="checkbox" value="${k}" ${defaults(t).includes(k) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join(''); };
+    drawChecks(defType);
+    $('[data-rt]', box).onchange = e => drawChecks(e.target.value);
+    box.onclick = async e => {
+      if (e.target.closest('[data-crclear]')) {
+        try { await api.adminSaveStudent(id, { change_request: null }); s.change_request = null; toast('Request cleared'); render(); openStudent(id); } catch (err) { toast(err.message, 'err'); }
+      }
+      if (e.target.closest('[data-round]')) {
+        const type = $('[data-rt]', box).value, prog = $('[data-rp]', box).value, intake = $('[data-ri]', box).value;
+        const reset = $$('[data-rs] input:checked', box).map(x => x.value);
+        if (!confirm(`Start round ${(s.round || 1) + 1} (${CHANGE_TYPES[type]}) for ${s.full_name}?\n\nRedo: ${reset.length} step(s). Program, intake, I-20 and visa records of this round are kept in history.`)) return;
+        try {
+          await api.adminStartRound(id, type, prog !== s.program_id ? prog : null, Number(intake) !== Number(s.intake_id) ? intake : null, reset);
+          await reload(); openStudent(id); toast(`Round ${(s.round || 1) + 1} started`);
+        } catch (err) { toast(err.message, 'err'); }
+      }
     };
   }
 
@@ -459,7 +485,7 @@ async function openStudent(id) {
       $$('[data-k]', row).forEach(i => { patch.data[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; });
       patch.data = { ...st.data, ...patch.data };
       patch.status = verify ? 'done' : $('[data-f="status"]', row).value;
-      if (st.fee_key && patch.data.waived) patch.status = 'na';
+      if (st.fields.some(f => f.na && patch.data[f.k])) patch.status = 'na';
       if (st.key === 'visa_result') patch.status = { Approved: 'done', 'Pink slip': 'pending', Refused: 'pending' }[patch.data.result] || 'todo';
       patch.done_at = $('[data-f="done_at"]', row).value || (patch.status === 'done' ? (patch.data.date || new Date().toISOString().slice(0, 10)) : null);
       if (patch.status === 'todo') patch.done_at = null;

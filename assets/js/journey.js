@@ -2,7 +2,7 @@
 import {
   STAGES, STATUS_LABEL, DOCTOR_GROUPS, esc, h, $, $$, money, fmtDate, fmtDateTime, isComplete, byKey,
   trackSteps, currentStage, stageDone, departureUnlocked, expectation, studentCanEdit, nextAction,
-  feeRows, studentWarnings, pinkDeadline, toast, copy, parentLink, reminderItems,
+  feeRows, studentWarnings, pinkDeadline, toast, copy, parentLink, reminderItems, onHold, CHANGE_TYPES,
 } from './core.js';
 
 const SOCIAL_KEYS = { whatsapp: 'social_whatsapp', instagram: 'social_instagram', facebook: 'social_facebook', youtube: 'social_youtube', linkedin: 'social_linkedin' };
@@ -21,7 +21,7 @@ export function renderPortal(root, p, opts = {}) {
   p.steps = p.steps.filter(s => s.key !== 'google_review' || p.steps.some(v => v.key === 'visa_result' && v.status === 'done'));
   const steps = p.steps, keyed = byKey(steps);
   const vStage = currentStage(steps, 'visa');
-  const stageInfo = STAGES.visa[Math.min(vStage, 7) - 1];
+  const NV = STAGES.visa.length, stageInfo = STAGES.visa[Math.min(vStage, NV) - 1];
   const dUnlocked = departureUnlocked(steps);
   const na = nextAction(p);
   const prog = p.program || {}, intake = p.intake || {};
@@ -41,7 +41,7 @@ export function renderPortal(root, p, opts = {}) {
         <div><label>Passenger</label><b>${esc(p.student.full_name)}</b></div>
         <div><label>Flight</label><b>${esc(prog.short_name || '—')}</b></div>
         <div><label>Intake</label><b>${esc(intake.label || '—')}</b></div>
-        <div><label>Gate</label><b>${vStage > 7 ? 'Visa done' : `${vStage}/7 · ${esc(stageInfo.name)}`}</b></div>
+        <div><label>Gate</label><b>${vStage > NV ? 'Visa done' : `${vStage}/${NV} · ${esc(stageInfo.name)}`}</b></div>
       </div>
     </div>
     <div class="pass-stub">
@@ -56,10 +56,14 @@ export function renderPortal(root, p, opts = {}) {
     if (label) root.append(h(`<div class="notice info">${esc(label)}</div>`));
     if (p.student.status === 'withdrawn') return;   // closed case: show only the closed message
   }
-  if ((p.student.visa_attempt || 1) > 1) {
-    const hist = (p.student.visa_history || []).map(x => `Attempt ${x.attempt}: ${x.result}${x.reason ? ` (${x.reason})` : ''}${x.date ? ` on ${fmtDate(x.date)}` : ''}`).join(' · ');
-    root.append(h(`<div class="notice info"><b>Visa attempt ${p.student.visa_attempt}.</b> ${esc(hist)}</div>`));
+  // Rounds: earlier program / intake / visa results stay visible as one quiet line
+  const H = p.student.visa_history || [];
+  if ((p.student.round || 1) > 1 && H.length) {
+    const why = { reapply: 'Visa reapply', program: 'Program change', postpone: 'New start date' }[H[H.length - 1].next] || '';
+    const hist = H.map(x => `Round ${x.round || x.attempt}: ${[x.program, x.intake].filter(Boolean).join(', ')}${x.result ? ` — visa ${x.result.toLowerCase()}${x.date ? ` ${fmtDate(x.date)}` : ''}` : ''}`).join(' · ');
+    root.append(h(`<div class="notice info"><b>Round ${p.student.round}${why ? ` · ${esc(why)}` : ''}.</b> <span class="small">${esc(hist)}</span></div>`));
   }
+  if (editable && opts.onRequest && p.student.status !== 'withdrawn') root.append(changeBox());
   studentWarnings(p).forEach(w => root.append(h(`<div class="notice warn">⚠️ ${esc(w.text)}</div>`)));
 
   // Next action
@@ -160,6 +164,16 @@ export function renderPortal(root, p, opts = {}) {
 
   // ---------- events ----------
   root.onclick = async e => {
+    const req = async (type, note) => {
+      try { const np = await opts.onRequest(type, note); state.change = false; renderPortal(root, np, opts); toast(type ? 'Sent to SAC' : 'Request cancelled'); }
+      catch (err) { toast(err.message, 'err'); }
+    };
+    if (e.target.closest('[data-change-open]')) { state.change = true; return renderPortal(root, p, opts); }
+    if (e.target.closest('[data-change-close]')) { state.change = false; return renderPortal(root, p, opts); }
+    if (e.target.closest('[data-cr-cancel]')) return req(null, '');
+    if (e.target.closest('[data-cr-send]')) return req($('input[name=ctype]:checked', root)?.value, $('[data-cnote]', root)?.value || '');
+    const q = e.target.closest('[data-quick]');
+    if (q) { if (q.dataset.quick === 'stop' && !confirm('Tell SAC you don’t want to continue? SAC will contact you before anything is closed.')) return; return req(q.dataset.quick, ''); }
     if (e.target.closest('[data-also]')) { state.alsoAll = !state.alsoAll; return renderPortal(root, p, opts); }
     const t = e.target.closest('[data-tab],[data-stage-toggle],[data-jump],[data-stage],[data-copy],[data-act]');
     if (!t) return;
@@ -229,7 +243,8 @@ export function renderPortal(root, p, opts = {}) {
   }
 
   function stepCard(s, locked) {
-    const canEdit = editable && !locked && studentCanEdit(s) && p.student.status !== 'withdrawn' && !s.data?.waived;
+    const hold = onHold(s, steps), waivedNA = s.data?.waived && s.status === 'na';
+    const canEdit = editable && !locked && !hold && studentCanEdit(s) && p.student.status !== 'withdrawn' && !waivedNA;
     const fee = s.fee_key ? p.fees.find(f => f.key === s.fee_key) : null;
     const exp = expectation(s, keyed);
     const icon = s.status === 'done' ? '✓' : s.status === 'pending' ? '⏳' : s.status === 'na' ? '–' : '';
@@ -237,13 +252,13 @@ export function renderPortal(root, p, opts = {}) {
       <div class="tick">${icon}</div>
       <div class="step-body">
         <div class="step-title">${esc(s.title)} ${s.optional ? '<span class="tag">optional</span>' : ''}
-          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${s.data?.waived ? 'Waived' : s.key === 'visa_result' && s.status === 'pending' ? 'In progress' : STATUS_LABEL[s.status]}</span>` : ''}</div>
+          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${waivedNA ? 'Waived' : s.key === 'visa_result' && s.status === 'pending' ? 'In progress' : STATUS_LABEL[s.status]}</span>` : hold ? '<span class="chip c-na">Later</span>' : ''}</div>
         ${s.help ? `<p class="help">${linkify(s.help)}</p>` : ''}
       </div></article>`);
     const body = $('.step-body', card);
     if (s.key === 'visa_result') { body.append(visaDecision(s)); return card; }
     if (s.key === 'doc_transcripts' && p.program) body.append(h(`<p class="pofc">Your program requires proof of financial capability of <b>${money(p.program.pofc_usd, 'USD')}</b>.</p>`));
-    if (fee && s.data?.waived) body.append(h(`<p class="fee">💳 Waived by SAC — nothing to pay.</p>`));
+    if (fee && s.data?.waived) body.append(h(`<p class="fee">💳 Fee waived by SAC — nothing to pay.</p>`));
     else if (fee) body.append(h(`<p class="fee">💳 ${feeAmount(s, fee, p)}Paid to ${esc(fee.payee)} · ${fee.refundable ? 'refundable' : 'non-refundable'}${fee.note ? ` — ${esc(fee.note)}` : ''}</p>`));
     // How to pay SAC is in the step text ("Contact SAC for payment details").
     if (s.key === 'haa_application' && p.settings.haa_application_url) body.append(h(`<p><a href="${esc(p.settings.haa_application_url)}" target="_blank" rel="noopener">Open HAA application ↗</a></p>`));
@@ -290,8 +305,25 @@ export function renderPortal(root, p, opts = {}) {
       const dl = pinkDeadline(d.date);
       return h(`<div class="notice warn"><b>Pink slip — the embassy needs a little more from you.</b> This is not a refusal and you do not pay the visa fee again.${asks ? `<ul style="margin:8px 0 0 18px">${asks}</ul>` : ''}${dl ? `<div style="margin-top:8px">Please complete this by <b>${esc(fmtDate(dl))}</b>.</div>` : ''}${d.ps_sent ? `<div style="margin-top:8px">Sent to the embassy on ${esc(fmtDate(d.ps_sent))}. Now waiting for them.</div>` : '<div style="margin-top:8px">SAC will guide you. Please do not wait.</div>'}</div>`);
     }
-    const second = (p.student.visa_attempt || 1) >= 2;
-    return h(`<div class="notice warn"><b>Visa refused${d.refusal_reason ? ` (${esc(d.refusal_reason)})` : ''}.</b> ${second ? 'This was your 2nd attempt. Please talk to SAC about your options.' : 'You may be able to apply once more. SAC will talk you through it and set up your 2nd attempt.'}</div>`);
+    const n = p.student.visa_attempt || 1, max = Number(p.settings?.max_visa_attempts) || 2, more = n >= max;
+    const ask = editable && opts.onRequest && !p.student.change_request
+      ? `<div class="btnrow" style="margin-top:10px"><button class="btn small" data-quick="reapply">${more ? 'Ask for a meeting to reapply' : 'I want to reapply'}</button><button class="btn small ghost" data-quick="stop">I don’t want to continue</button></div>` : '';
+    return h(`<div class="notice warn"><b>Visa refused${d.refusal_reason ? ` (${esc(d.refusal_reason)})` : ''}.</b> ${more ? `This was attempt ${n}. Another attempt is possible after an in-person meeting with SAC.` : 'You can apply again. Tell SAC what you would like to do.'}${ask}</div>`);
+  }
+
+  // "Need a change?" — the student asks; SAC starts the new round
+  function changeBox() {
+    const cr = p.student.change_request;
+    if (cr) return h(`<div class="notice info"><b>Request sent${cr.at ? ` on ${esc(fmtDate(cr.at))}` : ''}:</b> ${esc(CHANGE_TYPES[cr.type] || cr.type)}. SAC will contact you.
+      <button class="linkbtn" data-cr-cancel>Cancel request</button></div>`);
+    if (!state.change) return h(`<div class="change-link"><button class="linkbtn" data-change-open>Need a change? Reapply · change program · postpone</button></div>`);
+    const refused = keyed.visa_result?.data?.result === 'Refused';
+    const types = Object.entries(CHANGE_TYPES).filter(([k]) => k !== 'reapply' || refused);
+    return h(`<div class="card change-card"><h3>What do you need?</h3>
+      ${types.map(([k, l], i) => `<label class="check"><input type="radio" name="ctype" value="${k}" ${i ? '' : 'checked'}><span>${esc(l)}</span></label>`).join('')}
+      <div class="field"><label>Anything SAC should know? (optional)</label><input data-cnote maxlength="300"></div>
+      <div class="btnrow"><button class="btn small" data-cr-send>Send to SAC</button><button class="btn small ghost" data-change-close>Cancel</button></div>
+      <p class="muted small">Nothing changes until SAC confirms with you.</p></div>`);
   }
 
   function summaryHtml(s) {

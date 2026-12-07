@@ -39,6 +39,7 @@ async function supabaseApi() {
     studentPortal: token => rpc('student_portal', { p_token: token }),
     studentAck: token => rpc('student_acknowledge', { p_token: token }),
     studentUpdate: (token, key, done, data) => rpc('student_update_step', { p_token: token, p_step: key, p_done: done, p_data: data }),
+    studentRequestChange: (token, type, note) => rpc('student_request_change', { p_token: token, p_type: type, p_note: note }),
     studentLogout: token => rpc('student_logout', { p_token: token }).catch(() => {}),
     parentView: token => rpc('parent_view', { p_token: token }),
 
@@ -56,7 +57,7 @@ async function supabaseApi() {
     },
     adminActivity: id => q(sb.from('activity_log').select('*').eq('student_id', id).order('at', { ascending: false }).limit(25)),
     adminCreateStudent: s => rpc('admin_create_student', { p_full_name: s.full_name, p_email: s.email, p_phone: s.phone, p_dob: s.dob || null, p_program_id: s.program_id, p_intake_id: Number(s.intake_id), p_lead_source: s.lead_source, p_visa_type: s.visa_type || null, p_stage: s.stage || 'new', p_haa_student_id: s.haa_student_id || null, p_start_date: s.start_date || null, p_expected_end: s.expected_end_date || null, p_consent_on: s.consent_recorded_on || null }),
-    adminStartAttempt2: id => rpc('admin_start_attempt2', { p_student: id }),
+    adminStartRound: (id, type, program, intake, reset) => rpc('admin_start_round', { p_student: id, p_type: type, p_program: program || null, p_intake: intake ? Number(intake) : null, p_reset: reset }),
     adminResetPin: id => rpc('admin_reset_pin', { p_student: id }),
     adminResetParentLink: id => rpc('admin_reset_parent_link', { p_student: id }),
     adminPurge: () => rpc('admin_purge_expired'),
@@ -99,6 +100,11 @@ function demoApi() {
     },
     studentPortal: async token => { await load(); return buildPayload(db, sid(token), 'student'); },
     studentAck: async token => { await load(); const s = db.students.find(x => x.id === sid(token)); s.ack_terms_at = s.ack_consent_at = now(); persist(); return buildPayload(db, s.id, 'student'); },
+    studentRequestChange: async (token, type, note) => {
+      await load(); const id = sid(token); const s = db.students.find(x => x.id === id);
+      s.change_request = type ? { type, note: (note || '').slice(0, 500), at: now() } : null;
+      persist(); return buildPayload(db, id, 'student');
+    },
     studentUpdate: async (token, key, done, data) => {
       await load(); const id = sid(token);
       const t = db.step_templates.find(x => x.key === key);
@@ -134,16 +140,18 @@ function demoApi() {
     adminResetPin: async id => { await load(); const s = db.students.find(x => x.id === id); s._pin = String(Math.floor(100000 + Math.random() * 900000)); persist(); return s._pin; },
     adminResetParentLink: async id => { await load(); const s = db.students.find(x => x.id === id); s.parent_token = rnd(24).toLowerCase(); persist(); return s.parent_token; },
     adminPurge: async () => 0,
-    adminStartAttempt2: async id => {
+    adminStartRound: async (id, type, program, intake, reset) => {
       await load(); const stu = db.students.find(x => x.id === id);
       const row = k => db.student_steps.find(x => x.student_id === id && x.step_key === k);
-      const vr = row('visa_result')?.data || {}, iv = row('visa_interview')?.data || {};
-      const max = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
-      if ((stu.visa_attempt || 1) >= max) throw new Error('No more attempts allowed');
-      if (vr.result !== 'Refused') throw new Error('The visa decision is not "Refused"');
-      stu.visa_history = [...(stu.visa_history || []), { attempt: stu.visa_attempt || 1, result: vr.result, reason: vr.refusal_reason, date: vr.date, next_time: vr.next_time, interview: iv.when }];
-      ['ds160', 'visa_fee', 'interview_prep', 'visa_interview', 'visa_result', 'i20_reissue'].forEach(k => { const r = row(k); if (r) Object.assign(r, { status: 'todo', data: {}, done_at: null }); });
-      stu.visa_attempt = (stu.visa_attempt || 1) + 1; persist(); return stu;
+      const vr = row('visa_result')?.data || {}, iv = row('visa_interview')?.data || {}, i20 = row('i20_received')?.data || {}, ri = row('i20_reissue')?.data || {};
+      const H = stu.visa_history || [];
+      const fresh = reset.includes('i20_reissue'), first = fresh && !H.some(e => e.fresh_i20);
+      const entry = { round: stu.round || 1, next: type, at: isoDate(new Date()), program: db.programs.find(x => x.id === stu.program_id)?.short_name, intake: db.intakes.find(x => x.id === stu.intake_id)?.label, sevis_id: ri.sevis_id || i20.sevis_id, result: vr.result, reason: vr.refusal_reason, date: vr.date, interview: iv.when, next_time: vr.next_time, fresh_i20: fresh };
+      reset.forEach(k => { const r = row(k); if (r) Object.assign(r, { status: 'todo', data: {}, done_at: null }); });
+      if (first) { let r = row('i20_reissue'); if (!r) { r = { student_id: id, step_key: 'i20_reissue' }; db.student_steps.push(r); } Object.assign(r, { status: 'todo', data: { waived: true }, done_at: null }); }
+      Object.assign(stu, { round: (stu.round || 1) + 1, visa_attempt: (stu.visa_attempt || 1) + (type === 'reapply' ? 1 : 0), visa_history: [...H, entry], change_request: null,
+        program_id: program || stu.program_id, intake_id: intake ? Number(intake) : stu.intake_id, status: ['visa_refused', 'deferred'].includes(stu.status) ? 'active' : stu.status });
+      persist(); return entry;
     },
     adminSaveStudent: async (id, patch) => { await load(); const s = db.students.find(x => x.id === id); Object.assign(s, patch); persist(); return s; },
     adminSaveStep: async (student_id, step_key, patch) => {

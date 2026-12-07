@@ -6,11 +6,10 @@ export const STAGES = {
   visa: [
     { n: 1, name: 'Booking',  sub: 'Program & intake' },
     { n: 2, name: 'Check-in', sub: 'Documents' },
-    { n: 3, name: 'Security', sub: 'HAA application' },
+    { n: 3, name: 'Security', sub: 'HAA application & fees' },
     { n: 4, name: 'Boarding', sub: 'Acceptance' },
     { n: 5, name: 'Pushback', sub: 'I-20 & SEVIS' },
-    { n: 6, name: 'Taxi',     sub: 'Visa interview' },
-    { n: 7, name: 'Takeoff',  sub: 'Visa decision' },
+    { n: 6, name: 'Taxi',     sub: 'Visa interview & decision' },
   ],
   departure: [
     { n: 1, name: 'Medical',   sub: 'CAAN Class 1' },
@@ -28,7 +27,14 @@ export const leadBase = v => (v && v.startsWith('Other:') ? 'Other' : v || '');
 export const WITHDRAW_REASONS = ['Visa refused twice', 'Student withdrew', 'Funding / sponsor issue', 'Chose another college or country', 'Family / personal', 'No response', 'Other'];
 export const DOCTOR_GROUPS = { physical: 'Physical & Mental', ent: 'Ear, Nose, Throat & Hearing', eye: 'Eye, Vision & Colour' };
 // Fees whose payment is shown by a step other than the one carrying fee_key
-const EXTRA_FEE_STEP = { haa_registration: 'haa_fees' };
+// A fee can also be paid through one tick of a step (field "fee": "<fee key>"), e.g. the three HAA fees.
+// Rounds: what a student can ask for, and which steps SAC redoes by default in a new round.
+export const CHANGE_TYPES = { reapply: 'Reapply for the visa', program: 'Change program', postpone: 'Postpone my start date', stop: 'Stop my application' };
+export const ROUND_RESET = {
+  reapply:  ['i20_reissue', 'ds160', 'interview_prep', 'visa_interview', 'visa_result'],
+  program:  ['i20_reissue', 'ds160', 'interview_prep', 'visa_interview', 'visa_result'],
+  postpone: ['i20_reissue'],
+};
 
 // ---------- small utils ----------
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -78,13 +84,20 @@ export function trackSteps(steps, track) { return steps.filter(s => s.track === 
 
 // The 'gate' a student is at. Steps waiting for SAC verification do not hold
 // the student back (e.g. financial documents often arrive late).
+// A step waits ("on hold") while the step it depends on, in the same or a later stage, is not complete
+// — e.g. the SAC 2nd instalment (stage 3) waits for the visa decision (stage 6). On-hold steps don't block a stage.
+export function onHold(s, steps) {
+  if (!s.depends_on || isComplete(s)) return false;
+  const d = steps.find(x => x.key === s.depends_on);
+  return !!d && d.track === s.track && d.stage >= s.stage && !isComplete(d);
+}
 export function currentStage(steps, track) {
-  const open = trackSteps(steps, track).filter(s => !s.optional && !isComplete(s) && s.status !== 'pending');
+  const open = trackSteps(steps, track).filter(s => !s.optional && !isComplete(s) && s.status !== 'pending' && !onHold(s, steps));
   if (!open.length) return STAGES[track].length + 1; // finished
   return Math.min(...open.map(s => s.stage));
 }
 export function stageDone(steps, track, n) {
-  return trackSteps(steps, track).filter(s => s.stage === n && !s.optional).every(isComplete);
+  return trackSteps(steps, track).filter(s => s.stage === n && !s.optional && !onHold(s, steps)).every(isComplete);
 }
 export function departureUnlocked(steps) {
   const k = byKey(steps);
@@ -121,9 +134,9 @@ export function nextAction(p) {
   if (departureUnlocked(steps)) order.push(...trackSteps(steps, 'departure'));
   const visaStage = currentStage(steps, 'visa');
   // student's own open tasks first (onboarding, current visa stage, departure)
-  const mine = order.find(s => !isComplete(s) && s.status !== 'pending' && studentCanEdit(s) &&
+  const mine = order.find(s => !isComplete(s) && s.status !== 'pending' && studentCanEdit(s) && !onHold(s, steps) &&
     (s.track !== 'visa' || s.stage <= visaStage));
-  const waiting = order.find(s => !isComplete(s) && (s.status === 'pending' || !studentCanEdit(s) || expectation(s, keyed)));
+  const waiting = order.find(s => !isComplete(s) && !onHold(s, steps) && (s.status === 'pending' || !studentCanEdit(s) || expectation(s, keyed)));
   return { mine, waiting, exp: waiting ? expectation(waiting, keyed) : null };
 }
 
@@ -134,15 +147,20 @@ export function badges(steps) {
 export function feeRows(p) {
   const keyed = byKey(p.steps);
   return p.fees.map(f => {
-    const stepKey = EXTRA_FEE_STEP[f.key] || (p.steps.find(s => s.fee_key === f.key) || {}).key;
-    const step = keyed[stepKey];
+    const byField = p.steps.find(s => (s.fields || []).some(x => x.fee === f.key));
+    const step = keyed[(p.steps.find(s => s.fee_key === f.key) || {}).key];
+    if (!step && byField) {
+      const k = byField.fields.find(x => x.fee === f.key).k;
+      return { ...f, step: byField, state: byField.data?.[k] ? 'paid' : 'todo', optional: false };
+    }
+    if (!step && f.key === 'i20_reissue') return null;   // only shown once a fresh I-20 is needed
     let amount = step?.data?.amount ? Number(step.data.amount) : f.amount;
     if (f.key === 'tuition' && p.program) amount = p.program.tuition_usd;
     const optional = step?.optional;
     let state = 'todo';
     if (step) state = step.data?.waived ? 'waived' : step.status === 'done' ? 'paid' : step.status === 'pending' ? 'pending' : step.status === 'na' ? 'na' : 'todo';
     return { ...f, amount, step, state, optional };
-  });
+  }).filter(Boolean);
 }
 
 // ---------- warnings / alerts ----------
@@ -172,9 +190,10 @@ export function adminAlerts(stu, p) {
     const dl = pinkDeadline(vr.date);
     out.push({ level: 'amber', text: vr.ps_sent ? `Pink slip: documents sent ${fmtDate(vr.ps_sent)} — waiting for the embassy` : `Pink slip: send what the embassy asked for${dl ? ` by ${fmtDate(dl)}` : ''}`, step: 'visa_result' });
   }
-  if (vr.result === 'Refused') out.push(attempt >= 2
-    ? { level: 'red', text: 'Visa refused twice — no further attempt. Close the case (Profile → status).', step: 'visa_result' }
-    : { level: 'amber', text: 'Visa refused — start the 2nd attempt or close the case', step: 'visa_result' });
+  if (stu.change_request) out.push({ level: 'red', text: `Request: ${CHANGE_TYPES[stu.change_request.type] || stu.change_request.type}${stu.change_request.note ? ` — “${stu.change_request.note}”` : ''}` });
+  else if (vr.result === 'Refused') out.push(attempt >= 2
+    ? { level: 'amber', text: `Visa refused ${attempt} times — a further attempt needs an in-person meeting, or close the case`, step: 'visa_result' }
+    : { level: 'amber', text: 'Visa refused — start a new round (reapply) or close the case', step: 'visa_result' });
   p.steps.forEach(s => { const e = expectation(s, keyed); if (e?.overdue) out.push({ level: 'red', text: `Overdue: ${s.title} (expected by ${fmtDate(e.to)})`, step: s.key }); });
   if (keyed.med_caan?.data?.result === 'Fail') out.push({ level: 'red', text: 'Medical failed — contact student', step: 'med_caan' });
   const idle = daysBetween(stu.last_activity_at, new Date());
@@ -205,11 +224,11 @@ export function buildPayload(db, sid, viewer) {
   const intake = db.intakes.find(x => x.id === s.intake_id) || null;
   const partner = program?.partner || 'HAA';
   const rows = db.student_steps.filter(r => r.student_id === sid);
-  const steps = db.step_templates.filter(t => t.active && t.partner === partner && (t.min_attempt || 1) <= (s.visa_attempt || 1)).map(t => {
+  const steps = db.step_templates.filter(t => t.active && t.partner === partner && (t.min_attempt || 1) <= (s.round || 1)).map(t => {
     const r = rows.find(x => x.step_key === t.key);
     return { ...t, status: r?.status || 'todo', data: r?.data || {}, done_at: r?.done_at || null };
   }).sort((a, b) => a.track.localeCompare(b.track) || a.stage - b.stage || a.sort - b.sort);
-  const student = { code: s.code, full_name: s.full_name, status: s.status, ack_terms_at: s.ack_terms_at, ack_consent_at: s.ack_consent_at, created_at: s.created_at, visa_type: s.visa_type || program?.visa_type || 'F-1', haa_student_id: s.haa_student_id, start_date: s.start_date, expected_end_date: s.expected_end_date, visa_attempt: s.visa_attempt || 1, visa_history: s.visa_history || [] };
+  const student = { code: s.code, full_name: s.full_name, status: s.status, ack_terms_at: s.ack_terms_at, ack_consent_at: s.ack_consent_at, created_at: s.created_at, visa_type: s.visa_type || program?.visa_type || 'F-1', haa_student_id: s.haa_student_id, start_date: s.start_date, expected_end_date: s.expected_end_date, visa_attempt: s.visa_attempt || 1, visa_history: s.visa_history || [], round: s.round || 1, change_request: s.change_request || null };
   if (viewer !== 'parent') Object.assign(student, { email: s.email, phone: s.phone, parent_token: s.parent_token, status_reason: s.status_reason });
   return {
     viewer, student, program, intake, steps,
@@ -230,7 +249,7 @@ export function reminderItems(p) {
   const dOpen = departureUnlocked(steps);
   const t0 = today();
   steps.forEach(s => {
-    if (isComplete(s) || s.status === 'na') return;
+    if (isComplete(s) || s.status === 'na' || onHold(s, steps)) return;
     (s.fields || []).forEach(f => {
       if (f.t !== 'date' && f.t !== 'datetime') return;
       const v = s.data?.[f.k]; const d = toDate(v);

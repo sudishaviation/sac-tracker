@@ -25,6 +25,10 @@ async function showPortal(p) {
       try { return await api.studentUpdate(token, key, done, data); }
       catch (e) { if (e.code === 'SESSION_EXPIRED') { logout(e.message); } throw e; }
     },
+    onRequest: async (type, note) => {
+      try { return await api.studentRequestChange(token, type, note); }
+      catch (e) { if (e.code === 'SESSION_EXPIRED') { logout(e.message); } throw e; }
+    },
   });
 }
 
