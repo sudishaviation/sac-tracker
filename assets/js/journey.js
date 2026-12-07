@@ -252,7 +252,7 @@ export function renderPortal(root, p, opts = {}) {
       <div class="tick">${icon}</div>
       <div class="step-body">
         <div class="step-title">${esc(s.title)} ${s.optional ? '<span class="tag">optional</span>' : ''}
-          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${waivedNA ? 'Waived' : s.key === 'visa_result' && s.status === 'pending' ? 'In progress' : STATUS_LABEL[s.status]}</span>` : hold ? '<span class="chip c-na">Later</span>' : ''}</div>
+          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${waivedNA ? 'Waived' : s.key === 'visa_result' && s.status === 'pending' ? ({ Refused: 'Refused', 'Pink slip': 'Pink slip' }[s.data?.result] || 'In progress') : STATUS_LABEL[s.status]}</span>` : hold ? '<span class="chip c-na">Later</span>' : ''}</div>
         ${s.help ? `<p class="help">${linkify(s.help)}</p>` : ''}
       </div></article>`);
     const body = $('.step-body', card);
