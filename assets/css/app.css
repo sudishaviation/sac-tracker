@@ -261,3 +261,5 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .btnrow { display: flex; flex-wrap: wrap; gap: 8px; }
 .change-card .check { margin-bottom: 6px; }
 .change-card h3 { margin: 0 0 10px; }
+
+.ack { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #e8f6ec; color: #17603a; font-size: 14px; }
