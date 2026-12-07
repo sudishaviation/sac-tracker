@@ -299,7 +299,8 @@ export function renderPortal(root, p, opts = {}) {
   function visaDecision(s) {
     const d = s.data || {}, r = d.result;
     if (!r) return h('<div></div>');
-    if (r === 'Approved') return h('<p class="summary"><b>Visa approved ✓</b></p>');
+    const psNote = d.ps_had ? ` <span class="muted small">— after a pink slip${d.ps_date ? ` (${esc(fmtDate(d.ps_date))})` : ''}</span>` : '';
+    if (r === 'Approved') return h(`<p class="summary"><b>Visa approved ✓</b>${psNote}</p>`);
     if (r === 'Pink slip') {
       const asks = [[d.ps_info, 'Additional information'], [d.ps_bank, 'Sponsor bank statements (24 months)'], [d.ps_admin, 'Administrative processing — the embassy may email you'], [d.ps_online, 'Online presence review — make your social media public and submit the links']].filter(x => x[0]).map(x => `<li>${esc(x[1])}</li>`).join('');
       const dl = pinkDeadline(d.date);
@@ -310,7 +311,7 @@ export function renderPortal(root, p, opts = {}) {
       ? `<div class="btnrow" style="margin-top:10px"><button class="btn small" data-quick="reapply">${more ? 'Ask for a meeting to reapply' : 'I want to reapply'}</button><button class="btn small ghost" data-quick="stop">I don’t want to continue</button></div>` : '';
     const cr = p.student.change_request;
     const ack = cr ? `<div class="ack">✓ ${esc(ackText(cr))}</div>` : '';
-    return h(`<div class="notice warn"><b>Visa refused${d.refusal_reason ? ` (${esc(d.refusal_reason)})` : ''}.</b> ${more ? `This was attempt ${n}. Another attempt is possible after an in-person meeting with SAC.` : 'You can apply again. Tell SAC what you would like to do.'}${ask}${ack}</div>`);
+    return h(`<div class="notice warn"><b>Visa refused${d.refusal_reason ? ` (${esc(d.refusal_reason)})` : ''}.</b>${psNote} ${more ? `This was attempt ${n}. Another attempt is possible after an in-person meeting with SAC.` : 'You can apply again. Tell SAC what you would like to do.'}${ask}${ack}</div>`);
   }
 
   // Acknowledgement shown after a request (reply time from Settings key "reply_days", default 2)

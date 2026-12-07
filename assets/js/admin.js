@@ -491,6 +491,12 @@ async function openStudent(id) {
       patch.data = { ...st.data, ...patch.data };
       patch.status = verify ? 'done' : $('[data-f="status"]', row).value;
       if (st.fields.some(f => f.na && patch.data[f.k])) patch.status = 'na';
+      // A pink slip can end in Approved or Refused: keep a record of it when the decision changes
+      if (st.key === 'visa_result' && st.data?.result === 'Pink slip' && ['Approved', 'Refused'].includes(patch.data.result)) {
+        patch.data.ps_had = true;
+        if (!patch.data.ps_date) patch.data.ps_date = st.data.date || '';
+        if (patch.data.date === st.data.date) patch.data.date = '';   // the old date was the pink slip date
+      }
       if (st.key === 'visa_result') patch.status = { Approved: 'done', 'Pink slip': 'pending', Refused: 'pending' }[patch.data.result] || 'todo';
       patch.done_at = $('[data-f="done_at"]', row).value || (patch.status === 'done' ? (patch.data.date || new Date().toISOString().slice(0, 10)) : null);
       if (patch.status === 'todo') patch.done_at = null;
