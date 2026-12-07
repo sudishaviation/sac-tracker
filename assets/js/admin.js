@@ -421,11 +421,16 @@ async function openStudent(id) {
       if (e.target.closest('[data-round]')) {
         const type = $('[data-rt]', box).value, prog = $('[data-rp]', box).value, intake = $('[data-ri]', box).value;
         const reset = $$('[data-rs] input:checked', box).map(x => x.value);
+        const btn = e.target.closest('[data-round]');
+        if (btn.disabled) return;
+        const today = new Date().toISOString().slice(0, 10), last = (s.visa_history || []).slice(-1)[0];
+        if (last && last.at === today && !confirm(`A new round was already started today for ${s.full_name}. Start ANOTHER one?\n\nOnly do this if it is really a new change — otherwise press Cancel.`)) return;
         if (!confirm(`Start round ${(s.round || 1) + 1} (${CHANGE_TYPES[type]}) for ${s.full_name}?\n\nRedo: ${reset.length} step(s). Program, intake, I-20 and visa records of this round are kept in history.`)) return;
+        btn.disabled = true; btn.textContent = 'Starting…';
         try {
           await api.adminStartRound(id, type, prog !== s.program_id ? prog : null, Number(intake) !== Number(s.intake_id) ? intake : null, reset);
           await reload(); openStudent(id); toast(`Round ${(s.round || 1) + 1} started`);
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) { toast(err.message, 'err'); btn.disabled = false; btn.textContent = `Start round ${(s.round || 1) + 1}`; }
       }
     };
   }
