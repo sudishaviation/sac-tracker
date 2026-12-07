@@ -165,7 +165,7 @@ export function renderPortal(root, p, opts = {}) {
   // ---------- events ----------
   root.onclick = async e => {
     const req = async (type, note) => {
-      try { const np = await opts.onRequest(type, note); state.change = false; renderPortal(root, np, opts); toast(type ? 'Sent to SAC' : 'Request cancelled'); }
+      try { const np = await opts.onRequest(type, note); state.change = false; renderPortal(root, np, opts); toast(type ? 'Request received — SAC will get back to you' : 'Request cancelled'); }
       catch (err) { toast(err.message, 'err'); }
     };
     if (e.target.closest('[data-change-open]')) { state.change = true; return renderPortal(root, p, opts); }
@@ -308,14 +308,22 @@ export function renderPortal(root, p, opts = {}) {
     const n = p.student.visa_attempt || 1, max = Number(p.settings?.max_visa_attempts) || 2, more = n >= max;
     const ask = editable && opts.onRequest && !p.student.change_request
       ? `<div class="btnrow" style="margin-top:10px"><button class="btn small" data-quick="reapply">${more ? 'Ask for a meeting to reapply' : 'I want to reapply'}</button><button class="btn small ghost" data-quick="stop">I don’t want to continue</button></div>` : '';
-    return h(`<div class="notice warn"><b>Visa refused${d.refusal_reason ? ` (${esc(d.refusal_reason)})` : ''}.</b> ${more ? `This was attempt ${n}. Another attempt is possible after an in-person meeting with SAC.` : 'You can apply again. Tell SAC what you would like to do.'}${ask}</div>`);
+    const cr = p.student.change_request;
+    const ack = cr ? `<div class="ack">✓ ${esc(ackText(cr))}</div>` : '';
+    return h(`<div class="notice warn"><b>Visa refused${d.refusal_reason ? ` (${esc(d.refusal_reason)})` : ''}.</b> ${more ? `This was attempt ${n}. Another attempt is possible after an in-person meeting with SAC.` : 'You can apply again. Tell SAC what you would like to do.'}${ask}${ack}</div>`);
+  }
+
+  // Acknowledgement shown after a request (reply time from Settings key "reply_days", default 2)
+  function ackText(cr) {
+    const days = Number(p.settings?.reply_days) || 2;
+    const what = { reapply: 'to reapply for your visa', program: 'to change your program', postpone: 'to postpone your start date', stop: 'to stop your application' }[cr.type] || '';
+    return `SAC has received your request ${what}${cr.at ? ` (${fmtDate(cr.at)})` : ''} and will get back to you within ${days} working day${days === 1 ? '' : 's'}.`;
   }
 
   // "Need a change?" — the student asks; SAC starts the new round
   function changeBox() {
     const cr = p.student.change_request;
-    if (cr) return h(`<div class="notice info"><b>Request sent${cr.at ? ` on ${esc(fmtDate(cr.at))}` : ''}:</b> ${esc(CHANGE_TYPES[cr.type] || cr.type)}. SAC will contact you.
-      <button class="linkbtn" data-cr-cancel>Cancel request</button></div>`);
+    if (cr) return h(`<div class="notice info">✓ ${esc(ackText(cr))} <button class="linkbtn" data-cr-cancel>Cancel request</button></div>`);
     if (!state.change) return h(`<div class="change-link"><button class="linkbtn" data-change-open>Need a change? Reapply · change program · postpone</button></div>`);
     const refused = keyed.visa_result?.data?.result === 'Refused';
     const types = Object.entries(CHANGE_TYPES).filter(([k]) => k !== 'reapply' || refused);
