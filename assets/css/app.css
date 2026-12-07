@@ -254,3 +254,10 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .also .also-toggle { display: flex; width: 100%; justify-content: space-between; align-items: center; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sky); color: var(--navy); font: inherit; font-weight: 600; cursor: pointer; }
 .also .also-toggle .chev { font-style: normal; font-size: 20px; line-height: 1; transition: transform .2s; }
 .also .also-toggle.open .chev { transform: rotate(180deg); }
+
+/* Need a change? (rounds) */
+.change-link { text-align: right; margin: -4px 0 10px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--navy); text-decoration: underline; font-size: 13px; cursor: pointer; }
+.btnrow { display: flex; flex-wrap: wrap; gap: 8px; }
+.change-card .check { margin-bottom: 6px; }
+.change-card h3 { margin: 0 0 10px; }
