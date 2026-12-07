@@ -393,9 +393,9 @@ async function openStudent(id) {
     const H = s.visa_history || [], cr = s.change_request, vr = p.steps.find(x => x.key === 'visa_result')?.data || {};
     const maxAttempts = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
     const approved = vr.result === 'Approved';
-    const CAND = [['doc_financial', 'New financial documents to SAC'], ['i20_reissue', 'Fresh I-20'], ['sevis_fee', 'SEVIS fee (only if older than 12 months)'], ['tsa_fee', 'TSA fee'], ['ds160', 'DS-160 & visa fee'], ['interview_prep', 'Interview prep'], ['visa_interview', 'Interview booking'], ['visa_result', 'Visa decision']];
+    const CAND = [['doc_financial', 'New financial documents to SAC'], ['official_acceptance', 'New official acceptance letter'], ['i20_reissue', 'Fresh I-20'], ['sevis_fee', 'SEVIS fee (only if older than 12 months)'], ['tsa_fee', 'TSA fee'], ['ds160', 'DS-160 & visa fee'], ['interview_prep', 'Interview prep'], ['visa_interview', 'Interview booking'], ['visa_result', 'Visa decision']];
     const defType = cr && ROUND_RESET[cr.type] ? cr.type : vr.result === 'Refused' ? 'reapply' : 'postpone';
-    const defaults = t => ROUND_RESET[t].filter(k => !(approved && t !== 'reapply' && !['i20_reissue', 'doc_financial'].includes(k)));
+    const defaults = t => ROUND_RESET[t].filter(k => !(approved && t !== 'reapply' && !['i20_reissue', 'doc_financial', 'official_acceptance'].includes(k)));
     const open = !!cr || vr.result === 'Refused';
     const box = h(`<details class="card" ${open ? 'open' : ''}><summary style="cursor:pointer;font-weight:600;color:var(--navy)">Rounds & changes · round ${s.round || 1} · visa attempts ${s.visa_attempt || 1}</summary>
       ${cr ? `<div class="notice warn" style="margin-top:10px"><b>Student asked:</b> ${esc(CHANGE_TYPES[cr.type] || cr.type)}${cr.note ? ` — “${esc(cr.note)}”` : ''}${cr.at ? ` <span class="muted small">(${esc(fmtDate(cr.at))})</span>` : ''}
