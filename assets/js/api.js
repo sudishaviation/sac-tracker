@@ -1,7 +1,7 @@
 // One API for all pages. Uses Supabase when config.js has keys,
 // otherwise runs a self-contained DEMO with sample students.
 import { CONFIG } from './config.js';
-import { buildPayload, isoDate } from './core.js';
+import { buildPayload, isoDate, visaOutcome } from './core.js';
 
 export const DEMO = !CONFIG.SUPABASE_URL || !CONFIG.SUPABASE_KEY;
 
@@ -146,7 +146,7 @@ function demoApi() {
       const vr = row('visa_result')?.data || {}, iv = row('visa_interview')?.data || {}, i20 = row('i20_received')?.data || {}, ri = row('i20_reissue')?.data || {};
       const H = stu.visa_history || [];
       const fresh = reset.includes('i20_reissue'), first = fresh && !H.some(e => e.fresh_i20);
-      const entry = { round: stu.round || 1, next: type, at: isoDate(new Date()), program: db.programs.find(x => x.id === stu.program_id)?.short_name, intake: db.intakes.find(x => x.id === stu.intake_id)?.label, sevis_id: ri.sevis_id || i20.sevis_id, result: vr.result, reason: vr.refusal_reason, date: vr.date, interview: iv.when, next_time: vr.next_time, fresh_i20: fresh };
+      const entry = { round: stu.round || 1, next: type, at: isoDate(new Date()), program: db.programs.find(x => x.id === stu.program_id)?.short_name, intake: db.intakes.find(x => x.id === stu.intake_id)?.label, sevis_id: ri.sevis_id || i20.sevis_id, result: visaOutcome(vr) || undefined, pink_slip: vr.result === 'Pink slip' ? vr.date : undefined, reason: vr.refusal_reason, date: vr.result === 'Pink slip' ? vr.ps_final_date : vr.date, interview: iv.when, next_time: vr.next_time, fresh_i20: fresh };
       reset.forEach(k => { const r = row(k); if (r) Object.assign(r, { status: 'todo', data: {}, done_at: null }); });
       if (reset.includes('doc_financial')) { const r = row('doc_transcripts'); if (r) Object.assign(r, { status: 'todo', done_at: null, data: { ...(r.data || {}), financial: false } }); }
       if (first) { let r = row('i20_reissue'); if (!r) { r = { student_id: id, step_key: 'i20_reissue' }; db.student_steps.push(r); } Object.assign(r, { status: 'todo', data: { waived: true }, done_at: null }); }

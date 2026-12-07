@@ -2,7 +2,7 @@ import { getApi, DEMO } from './api.js';
 import {
   $, $$, h, esc, money, fmtDate, fmtDateTime, toast, copy, basePath, parentLink, buildPayload, adminAlerts,
   STAGES, STATUS_LABEL, STUDENT_STATUS, LEAD_SOURCES, WITHDRAW_REASONS, DOCTOR_GROUPS, currentStage, nextAction,
-  byKey, isComplete, daysBetween, reminderItems, leadBase, CHANGE_TYPES, ROUND_RESET,
+  byKey, isComplete, daysBetween, reminderItems, leadBase, CHANGE_TYPES, ROUND_RESET, visaOutcome, VISA_STATUS,
 } from './core.js';
 
 const api = await getApi();
@@ -132,7 +132,7 @@ function renderDash(v) {
   const active = db.students.filter(s => s.status === 'active');
   const alerts = db.students.flatMap(s => rowAlerts(s).map(a => ({ ...a, s })));
   const pend = alerts.filter(a => a.level === 'verify').length;
-  const granted = db.students.filter(s => P(s.id).steps.find(x => x.key === 'visa_result')?.data?.result === 'Approved');
+  const granted = db.students.filter(s => visaOutcome(P(s.id).steps.find(x => x.key === 'visa_result')?.data) === 'Approved');
   const exp = db.commissions.reduce((t, c) => t + Number(c.expected_usd || 0), 0);
   const rec = db.commissions.reduce((t, c) => t + Number(c.received_usd || 0), 0);
   v.append(h(`<div class="kpis">
@@ -392,16 +392,16 @@ async function openStudent(id) {
   {
     const H = s.visa_history || [], cr = s.change_request, vr = p.steps.find(x => x.key === 'visa_result')?.data || {};
     const maxAttempts = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
-    const approved = vr.result === 'Approved';
+    const outc = visaOutcome(vr), approved = outc === 'Approved';
     const CAND = [['doc_financial', 'New financial documents to SAC'], ['official_acceptance', 'New official acceptance letter'], ['i20_reissue', 'Fresh I-20'], ['sevis_fee', 'SEVIS fee (only if older than 12 months)'], ['tsa_fee', 'TSA fee'], ['ds160', 'DS-160 & visa fee'], ['interview_prep', 'Interview prep'], ['visa_interview', 'Interview booking'], ['visa_result', 'Visa decision']];
-    const defType = cr && ROUND_RESET[cr.type] ? cr.type : vr.result === 'Refused' ? 'reapply' : 'postpone';
+    const defType = cr && ROUND_RESET[cr.type] ? cr.type : outc === 'Refused' ? 'reapply' : 'postpone';
     const defaults = t => ROUND_RESET[t].filter(k => !(approved && t !== 'reapply' && !['i20_reissue', 'doc_financial', 'official_acceptance'].includes(k)));
-    const open = !!cr || vr.result === 'Refused';
+    const open = !!cr || outc === 'Refused';
     const box = h(`<details class="card" ${open ? 'open' : ''}><summary style="cursor:pointer;font-weight:600;color:var(--navy)">Rounds & changes · round ${s.round || 1} · visa attempts ${s.visa_attempt || 1}</summary>
       ${cr ? `<div class="notice warn" style="margin-top:10px"><b>Student asked:</b> ${esc(CHANGE_TYPES[cr.type] || cr.type)}${cr.note ? ` — “${esc(cr.note)}”` : ''}${cr.at ? ` <span class="muted small">(${esc(fmtDate(cr.at))})</span>` : ''}
         ${cr.type === 'stop' ? '<div class="small" style="margin-top:6px">Call the student first. If they confirm, use “Close case” below.</div>' : ''}
         <div style="margin-top:8px"><button class="btn small ghost" data-crclear>Clear request</button></div></div>` : ''}
-      ${H.length ? `<div class="small" style="margin:10px 0">${H.map(x => `<div style="padding:3px 0;border-top:1px solid var(--line)">Round ${x.round || x.attempt}: ${esc([x.program, x.intake].filter(Boolean).join(', '))}${x.sevis_id ? ` · SEVIS ${esc(x.sevis_id)}` : ''}${x.result ? ` · visa ${esc(x.result)}${x.reason ? ` (${esc(x.reason)})` : ''}${x.date ? ` ${esc(fmtDate(x.date))}` : ''}` : ''}${x.next ? ` → ${esc({ reapply: 'reapply', program: 'program change', postpone: 'postponed' }[x.next] || x.next)}` : ''}</div>`).join('')}</div>` : ''}
+      ${H.length ? `<div class="small" style="margin:10px 0">${H.map(x => `<div style="padding:3px 0;border-top:1px solid var(--line)">Round ${x.round || x.attempt}: ${esc([x.program, x.intake].filter(Boolean).join(', '))}${x.sevis_id ? ` · SEVIS ${esc(x.sevis_id)}` : ''}${x.result ? ` · visa ${x.pink_slip ? 'pink slip → ' : ''}${esc(x.result)}${x.reason ? ` (${esc(x.reason)})` : ''}${x.date ? ` ${esc(fmtDate(x.date))}` : ''}` : ''}${x.next ? ` → ${esc({ reapply: 'reapply', program: 'program change', postpone: 'postponed' }[x.next] || x.next)}` : ''}</div>`).join('')}</div>` : ''}
       ${(s.visa_attempt || 1) >= maxAttempts ? `<p class="small muted">${s.visa_attempt} visa attempts so far — another attempt only after an in-person meeting with SAC.</p>` : ''}
       <div class="formgrid" style="margin-top:10px">
         <div class="field"><label>New round for</label><select data-rt>${opts(Object.entries(ROUND_RESET).map(([k]) => [k, CHANGE_TYPES[k]]), defType, null)}</select></div>
@@ -472,12 +472,12 @@ async function openStudent(id) {
       else if (f.t === 'doctor') inp = `<div class="field"><label>${esc(f.l)}</label><select data-k="${f.k}">${opts(db.doctors.filter(x => x.grp === f.o[0]).map(x => [x.id, x.name]), v, '—')}</select></div>`;
       else inp = `<div class="field"><label>${esc(f.l)}${f.admin ? ' <span class="tag">SAC only</span>' : ''}</label><input type="${f.t === 'date' ? 'date' : f.t === 'datetime' ? 'datetime-local' : f.t === 'number' ? 'number' : 'text'}" data-k="${f.k}" value="${esc(v ?? '')}"></div>`;
       const node = h(inp);
-      if (f.show) { node.dataset.showk = f.show.k; node.dataset.showv = f.show.v.join('|'); }
+      if (f.show) node.dataset.show = JSON.stringify([].concat(f.show));   // one condition or a list (any matches)
       data.append(node);
     });
-    const applyShow = () => $$('[data-showk]', data).forEach(n => {
-      const cur = ($(`[data-k="${n.dataset.showk}"]`, data) || {}).value || '';
-      n.style.display = n.dataset.showv.split('|').includes(cur) ? '' : 'none';
+    const applyShow = () => $$('[data-show]', data).forEach(n => {
+      const ok = JSON.parse(n.dataset.show).some(c => c.v.includes(($(`[data-k="${c.k}"]`, data) || {}).value || ''));
+      n.style.display = ok ? '' : 'none';
     });
     data.addEventListener('change', applyShow); applyShow();
     const ra = $('.row-actions', row);
@@ -491,14 +491,8 @@ async function openStudent(id) {
       patch.data = { ...st.data, ...patch.data };
       patch.status = verify ? 'done' : $('[data-f="status"]', row).value;
       if (st.fields.some(f => f.na && patch.data[f.k])) patch.status = 'na';
-      // A pink slip can end in Approved or Refused: keep a record of it when the decision changes
-      if (st.key === 'visa_result' && st.data?.result === 'Pink slip' && ['Approved', 'Refused'].includes(patch.data.result)) {
-        patch.data.ps_had = true;
-        if (!patch.data.ps_date) patch.data.ps_date = st.data.date || '';
-        if (patch.data.date === st.data.date) patch.data.date = '';   // the old date was the pink slip date
-      }
-      if (st.key === 'visa_result') patch.status = { Approved: 'done', 'Pink slip': 'pending', Refused: 'pending' }[patch.data.result] || 'todo';
-      patch.done_at = $('[data-f="done_at"]', row).value || (patch.status === 'done' ? (patch.data.date || new Date().toISOString().slice(0, 10)) : null);
+      if (st.key === 'visa_result') patch.status = VISA_STATUS[visaOutcome(patch.data)] || 'todo';
+      patch.done_at = $('[data-f="done_at"]', row).value || (patch.status === 'done' ? ((st.key === 'visa_result' && patch.data.result === 'Pink slip' ? patch.data.ps_final_date : patch.data.date) || new Date().toISOString().slice(0, 10)) : null);
       if (patch.status === 'todo') patch.done_at = null;
       try {
         await api.adminSaveStep(sid, st.key, patch);

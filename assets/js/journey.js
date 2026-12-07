@@ -2,7 +2,7 @@
 import {
   STAGES, STATUS_LABEL, DOCTOR_GROUPS, esc, h, $, $$, money, fmtDate, fmtDateTime, isComplete, byKey,
   trackSteps, currentStage, stageDone, departureUnlocked, expectation, studentCanEdit, nextAction,
-  feeRows, studentWarnings, pinkDeadline, toast, copy, parentLink, reminderItems, onHold, CHANGE_TYPES,
+  feeRows, studentWarnings, pinkDeadline, toast, copy, parentLink, reminderItems, onHold, CHANGE_TYPES, visaOutcome,
 } from './core.js';
 
 const SOCIAL_KEYS = { whatsapp: 'social_whatsapp', instagram: 'social_instagram', facebook: 'social_facebook', youtube: 'social_youtube', linkedin: 'social_linkedin' };
@@ -60,7 +60,7 @@ export function renderPortal(root, p, opts = {}) {
   const H = p.student.visa_history || [];
   if ((p.student.round || 1) > 1 && H.length) {
     const why = { reapply: 'Visa reapply', program: 'Program change', postpone: 'New start date' }[H[H.length - 1].next] || '';
-    const hist = H.map(x => `Round ${x.round || x.attempt}: ${[x.program, x.intake].filter(Boolean).join(', ')}${x.result ? ` — visa ${x.result.toLowerCase()}${x.date ? ` ${fmtDate(x.date)}` : ''}` : ''}`).join(' · ');
+    const hist = H.map(x => `Round ${x.round || x.attempt}: ${[x.program, x.intake].filter(Boolean).join(', ')}${x.result ? ` — visa ${x.pink_slip ? 'pink slip, then ' : ''}${x.result.toLowerCase()}${x.date ? ` ${fmtDate(x.date)}` : ''}` : ''}`).join(' · ');
     root.append(h(`<div class="notice info"><b>Round ${p.student.round}${why ? ` · ${esc(why)}` : ''}.</b> <span class="small">${esc(hist)}</span></div>`));
   }
   if (editable && opts.onRequest && p.student.status !== 'withdrawn') root.append(changeBox());
@@ -252,7 +252,7 @@ export function renderPortal(root, p, opts = {}) {
       <div class="tick">${icon}</div>
       <div class="step-body">
         <div class="step-title">${esc(s.title)} ${s.optional ? '<span class="tag">optional</span>' : ''}
-          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${waivedNA ? 'Waived' : s.key === 'visa_result' && s.status === 'pending' ? ({ Refused: 'Refused', 'Pink slip': 'Pink slip' }[s.data?.result] || 'In progress') : STATUS_LABEL[s.status]}</span>` : hold ? '<span class="chip c-na">Later</span>' : ''}</div>
+          ${s.status !== 'todo' ? `<span class="chip c-${s.status}">${waivedNA ? 'Waived' : s.key === 'visa_result' && s.status === 'pending' ? ({ Refused: 'Refused', 'Pink slip': 'Pink slip' }[visaOutcome(s.data)] || 'In progress') : STATUS_LABEL[s.status]}</span>` : hold ? '<span class="chip c-na">Later</span>' : ''}</div>
         ${s.help ? `<p class="help">${linkify(s.help)}</p>` : ''}
       </div></article>`);
     const body = $('.step-body', card);
@@ -297,9 +297,9 @@ export function renderPortal(root, p, opts = {}) {
   }
 
   function visaDecision(s) {
-    const d = s.data || {}, r = d.result;
+    const d = s.data || {}, r = visaOutcome(d);
     if (!r) return h('<div></div>');
-    const psNote = d.ps_had ? ` <span class="muted small">— after a pink slip${d.ps_date ? ` (${esc(fmtDate(d.ps_date))})` : ''}</span>` : '';
+    const psNote = d.result === 'Pink slip' ? ` <span class="muted small">— after a pink slip${d.date ? ` (${esc(fmtDate(d.date))})` : ''}</span>` : '';
     if (r === 'Approved') return h(`<p class="summary"><b>Visa approved ✓</b>${psNote}</p>`);
     if (r === 'Pink slip') {
       const asks = [[d.ps_info, 'Additional information'], [d.ps_bank, 'Sponsor bank statements (24 months)'], [d.ps_admin, 'Administrative processing — the embassy may email you'], [d.ps_online, 'Online presence review — make your social media public and submit the links']].filter(x => x[0]).map(x => `<li>${esc(x[1])}</li>`).join('');
@@ -326,7 +326,7 @@ export function renderPortal(root, p, opts = {}) {
     const cr = p.student.change_request;
     if (cr) return h(`<div class="notice info">✓ ${esc(ackText(cr))} <button class="linkbtn" data-cr-cancel>Cancel request</button></div>`);
     if (!state.change) return h(`<div class="change-link"><button class="linkbtn" data-change-open>Need a change? Reapply · change program · postpone</button></div>`);
-    const refused = keyed.visa_result?.data?.result === 'Refused';
+    const refused = visaOutcome(keyed.visa_result?.data) === 'Refused';
     const types = Object.entries(CHANGE_TYPES).filter(([k]) => k !== 'reapply' || refused);
     return h(`<div class="card change-card"><h3>What do you need?</h3>
       ${types.map(([k, l], i) => `<label class="check"><input type="radio" name="ctype" value="${k}" ${i ? '' : 'checked'}><span>${esc(l)}</span></label>`).join('')}

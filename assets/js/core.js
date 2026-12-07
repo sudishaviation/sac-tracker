@@ -178,6 +178,13 @@ export function studentWarnings(p) {
   return w;
 }
 
+// Visa outcome: the interview result, or — after a pink slip — the decision that followed it
+export function visaOutcome(d = {}) {
+  if (d.result !== 'Pink slip') return d.result || '';
+  return d.ps_final && d.ps_final !== 'Waiting' ? d.ps_final : 'Pink slip';
+}
+export const VISA_STATUS = { Approved: 'done', 'Pink slip': 'pending', Refused: 'pending' };
+
 // Admin alerts for one student. stu = students row, p = payload-like {steps, intake, program}
 export function adminAlerts(stu, p) {
   const out = [];
@@ -186,12 +193,13 @@ export function adminAlerts(stu, p) {
   p.steps.filter(s => s.status === 'pending' && s.key !== 'visa_result').forEach(s => out.push({ level: 'verify', text: `Verify: ${s.title}`, step: s.key }));
   const vr = keyed.visa_result?.data || {};
   const attempt = stu.visa_attempt || 1;
-  if (vr.result === 'Pink slip') {
+  const outcome = visaOutcome(vr);
+  if (outcome === 'Pink slip') {
     const dl = pinkDeadline(vr.date);
     out.push({ level: 'amber', text: vr.ps_sent ? `Pink slip: documents sent ${fmtDate(vr.ps_sent)} — waiting for the embassy` : `Pink slip: send what the embassy asked for${dl ? ` by ${fmtDate(dl)}` : ''}`, step: 'visa_result' });
   }
   if (stu.change_request) out.push({ level: 'red', text: `Request: ${CHANGE_TYPES[stu.change_request.type] || stu.change_request.type}${stu.change_request.note ? ` — “${stu.change_request.note}”` : ''}` });
-  else if (vr.result === 'Refused') out.push(attempt >= 2
+  else if (outcome === 'Refused') out.push(attempt >= 2
     ? { level: 'amber', text: `Visa refused ${attempt} times — a further attempt needs an in-person meeting, or close the case`, step: 'visa_result' }
     : { level: 'amber', text: 'Visa refused — start a new round (reapply) or close the case', step: 'visa_result' });
   p.steps.forEach(s => { const e = expectation(s, keyed); if (e?.overdue) out.push({ level: 'red', text: `Overdue: ${s.title} (expected by ${fmtDate(e.to)})`, step: s.key }); });
