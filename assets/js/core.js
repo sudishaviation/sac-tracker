@@ -31,9 +31,9 @@ export const DOCTOR_GROUPS = { physical: 'Physical & Mental', ent: 'Ear, Nose, T
 // Rounds: what a student can ask for, and which steps SAC redoes by default in a new round.
 export const CHANGE_TYPES = { reapply: 'Reapply for the visa', program: 'Change program', postpone: 'Postpone my start date', stop: 'Stop my application' };
 export const ROUND_RESET = {
-  reapply:  ['i20_reissue', 'ds160', 'interview_prep', 'visa_interview', 'visa_result'],
-  program:  ['i20_reissue', 'ds160', 'interview_prep', 'visa_interview', 'visa_result'],
-  postpone: ['i20_reissue'],
+  reapply:  ['doc_financial', 'i20_reissue', 'ds160', 'interview_prep', 'visa_interview', 'visa_result'],
+  program:  ['doc_financial', 'i20_reissue', 'ds160', 'interview_prep', 'visa_interview', 'visa_result'],
+  postpone: ['doc_financial', 'i20_reissue'],
 };
 
 // ---------- small utils ----------

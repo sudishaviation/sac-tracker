@@ -148,6 +148,7 @@ function demoApi() {
       const fresh = reset.includes('i20_reissue'), first = fresh && !H.some(e => e.fresh_i20);
       const entry = { round: stu.round || 1, next: type, at: isoDate(new Date()), program: db.programs.find(x => x.id === stu.program_id)?.short_name, intake: db.intakes.find(x => x.id === stu.intake_id)?.label, sevis_id: ri.sevis_id || i20.sevis_id, result: vr.result, reason: vr.refusal_reason, date: vr.date, interview: iv.when, next_time: vr.next_time, fresh_i20: fresh };
       reset.forEach(k => { const r = row(k); if (r) Object.assign(r, { status: 'todo', data: {}, done_at: null }); });
+      if (reset.includes('doc_financial')) { const r = row('doc_transcripts'); if (r) Object.assign(r, { status: 'todo', done_at: null, data: { ...(r.data || {}), financial: false } }); }
       if (first) { let r = row('i20_reissue'); if (!r) { r = { student_id: id, step_key: 'i20_reissue' }; db.student_steps.push(r); } Object.assign(r, { status: 'todo', data: { waived: true }, done_at: null }); }
       Object.assign(stu, { round: (stu.round || 1) + 1, visa_attempt: (stu.visa_attempt || 1) + (type === 'reapply' ? 1 : 0), visa_history: [...H, entry], change_request: null,
         program_id: program || stu.program_id, intake_id: intake ? Number(intake) : stu.intake_id, status: ['visa_refused', 'deferred'].includes(stu.status) ? 'active' : stu.status });

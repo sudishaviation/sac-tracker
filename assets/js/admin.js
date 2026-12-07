@@ -393,9 +393,9 @@ async function openStudent(id) {
     const H = s.visa_history || [], cr = s.change_request, vr = p.steps.find(x => x.key === 'visa_result')?.data || {};
     const maxAttempts = Number((db.settings.find(x => x.key === 'max_visa_attempts') || {}).value) || 2;
     const approved = vr.result === 'Approved';
-    const CAND = [['i20_reissue', 'Fresh I-20'], ['sevis_fee', 'SEVIS fee (only if older than 12 months)'], ['tsa_fee', 'TSA fee'], ['ds160', 'DS-160 & visa fee'], ['interview_prep', 'Interview prep'], ['visa_interview', 'Interview booking'], ['visa_result', 'Visa decision']];
+    const CAND = [['doc_financial', 'New financial documents to SAC'], ['i20_reissue', 'Fresh I-20'], ['sevis_fee', 'SEVIS fee (only if older than 12 months)'], ['tsa_fee', 'TSA fee'], ['ds160', 'DS-160 & visa fee'], ['interview_prep', 'Interview prep'], ['visa_interview', 'Interview booking'], ['visa_result', 'Visa decision']];
     const defType = cr && ROUND_RESET[cr.type] ? cr.type : vr.result === 'Refused' ? 'reapply' : 'postpone';
-    const defaults = t => ROUND_RESET[t].filter(k => !(approved && t !== 'reapply' && !['i20_reissue'].includes(k)));
+    const defaults = t => ROUND_RESET[t].filter(k => !(approved && t !== 'reapply' && !['i20_reissue', 'doc_financial'].includes(k)));
     const open = !!cr || vr.result === 'Refused';
     const box = h(`<details class="card" ${open ? 'open' : ''}><summary style="cursor:pointer;font-weight:600;color:var(--navy)">Rounds & changes · round ${s.round || 1} · visa attempts ${s.visa_attempt || 1}</summary>
       ${cr ? `<div class="notice warn" style="margin-top:10px"><b>Student asked:</b> ${esc(CHANGE_TYPES[cr.type] || cr.type)}${cr.note ? ` — “${esc(cr.note)}”` : ''}${cr.at ? ` <span class="muted small">(${esc(fmtDate(cr.at))})</span>` : ''}
@@ -411,7 +411,7 @@ async function openStudent(id) {
       <div class="field"><label>Steps to redo (the old records are kept)</label><div data-rs class="checks"></div></div>
       <button class="btn small" data-round>Start round ${(s.round || 1) + 1}</button></details>`);
     body.append(box);
-    const drawChecks = t => { $('[data-rs]', box).innerHTML = CAND.filter(([k]) => p.steps.some(x => x.key === k) || k === 'i20_reissue').map(([k, l]) => `<label class="check"><input type="checkbox" value="${k}" ${defaults(t).includes(k) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join(''); };
+    const drawChecks = t => { $('[data-rs]', box).innerHTML = CAND.filter(([k]) => p.steps.some(x => x.key === k) || ['i20_reissue', 'doc_financial'].includes(k)).map(([k, l]) => `<label class="check"><input type="checkbox" value="${k}" ${defaults(t).includes(k) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join(''); };
     drawChecks(defType);
     $('[data-rt]', box).onchange = e => drawChecks(e.target.value);
     box.onclick = async e => {
